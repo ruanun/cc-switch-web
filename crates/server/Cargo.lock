@@ -699,6 +699,8 @@ version = "0.1.0"
 dependencies = [
  "cc-switch",
  "indexmap 2.12.1",
+ "log",
+ "serde",
  "serde_json",
 ]
 
