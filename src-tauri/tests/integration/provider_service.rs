@@ -407,10 +407,10 @@ fn turning_off_login_preservation_reapplies_the_current_third_party_codex_provid
                 "Third Party".to_string(),
                 json!({
                     "auth": {"OPENAI_API_KEY": "third-party-key"},
-                    "config": r#"model_provider = "tp"
+                    "config": r#"model_provider = "custom"
 model = "gpt-5.4"
 
-[model_providers.tp]
+[model_providers.custom]
 name = "Third Party"
 base_url = "https://third-party.example/v1"
 wire_api = "responses"
