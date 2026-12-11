@@ -3317,7 +3317,7 @@ pub(crate) fn responses_sse_to_response_value(body: &str) -> Result<Value, Proxy
 /// 仅在 JSON 解析已失败后调用：合法 JSON 不可能以这些前缀开头，误判面为零。
 /// 覆盖 SSE 规范的全部四种字段行；包含 ":" 是因为 OpenRouter 等会在流前发
 /// `: PROCESSING` 注释行。
-fn body_looks_like_sse(body: &str) -> bool {
+pub(crate) fn body_looks_like_sse(body: &str) -> bool {
     let trimmed = body.trim_start_matches('\u{feff}').trim_start();
     ["data:", "event:", "id:", "retry:", ":"]
         .iter()

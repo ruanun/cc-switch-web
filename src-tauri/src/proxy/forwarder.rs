@@ -40,6 +40,7 @@ use super::{
     types::{
         CopilotOptimizerConfig, OptimizerConfig, PrivacyFilterConfig, ProxyStatus, RectifierConfig,
     },
+    upstream_stream_mode::{self, UpstreamStreamMode, UpstreamWire},
     ProxyError,
 };
 use crate::commands::{CodexOAuthState, CopilotAuthState, XaiOAuthState};
@@ -1523,6 +1524,23 @@ impl RequestForwarder {
         } = *attempt;
         *codex_upstream_format_out = None;
         self.set_last_outbound_model(None);
+
+        // 卡片选了上游流式模式（#10139、#8884）：在任何协议转换之前改 `stream`
+        // （Gemini CLI 改端点），成功响应在下方还原成客户端要的形态。
+        let stream_mode = UpstreamStreamMode::for_provider(provider)
+            .filter(|_| upstream_stream_mode::is_conversation_endpoint(app_type, endpoint));
+        let client_streaming = upstream_stream_mode::client_wants_streaming(endpoint, &body);
+        let mut body = body;
+        let stream_mode_endpoint;
+        let endpoint: &str = match stream_mode {
+            Some(mode) => {
+                stream_mode_endpoint =
+                    upstream_stream_mode::rewrite_request(mode, app_type, endpoint, &mut body);
+                &stream_mode_endpoint
+            }
+            None => endpoint,
+        };
+
         // 使用适配器提取 base_url
         let mut base_url = adapter.extract_base_url(provider)?;
 
@@ -2378,12 +2396,26 @@ impl RequestForwarder {
             &filtered_body,
             self.session_client_provided,
         );
-        let request_is_streaming =
-            is_streaming_request(&effective_endpoint, &filtered_body, headers);
+        // 选了模式时以它为准：客户端的 `Accept: text/event-stream` 头会原样带给
+        // 上游，不能让它把强制非流式的请求又算成流式（超时按流式首包算）。
+        let request_is_streaming = match stream_mode {
+            Some(mode) => mode.upstream_streaming(),
+            None => is_streaming_request(&effective_endpoint, &filtered_body, headers),
+        };
+        // 还原响应要读正文，压缩过的上游响应省得再解一遍。
         let force_identity_encoding = needs_transform
             || codex_responses_to_chat
             || codex_responses_to_anthropic
-            || request_is_streaming;
+            || request_is_streaming
+            || stream_mode.is_some();
+        let stream_mode_wire = stream_mode.and_then(|_| {
+            stream_mode_wire(
+                app_type,
+                resolved_claude_api_format.as_deref(),
+                codex_upstream_format,
+                &effective_endpoint,
+            )
+        });
 
         // Codex OAuth 需要注入的 ChatGPT-Account-Id（在动态 token 获取期间填充）
         let mut codex_oauth_account_id: Option<String> = None;
@@ -2738,6 +2770,15 @@ impl RequestForwarder {
                     auto_deadline,
                 )
                 .await?;
+            if let Some(wire) = stream_mode_wire {
+                response = upstream_stream_mode::restore_client_shape(
+                    response,
+                    client_streaming,
+                    wire,
+                    Some(self.non_streaming_timeout),
+                )
+                .await?;
+            }
             if let Some(route) = auto_route {
                 if route.compaction {
                     let sessions = self.copilot_auto_sessions.clone();
@@ -2801,6 +2842,36 @@ impl RequestForwarder {
             // 其他错误（数据库/内部错误等）：不是换供应商能解决的问题
             _ => ErrorCategory::NonRetryable,
         }
+    }
+}
+
+/// 选了上游流式模式的对话请求实际发出的协议，决定成功响应怎么还原。
+fn stream_mode_wire(
+    app_type: &AppType,
+    resolved_claude_api_format: Option<&str>,
+    codex_upstream_format: Option<CodexUpstreamFormat>,
+    effective_endpoint: &str,
+) -> Option<UpstreamWire> {
+    if let Some(api_format) = resolved_claude_api_format {
+        return UpstreamWire::from_claude_api_format(api_format);
+    }
+    if let Some(format) = codex_upstream_format {
+        return Some(match format {
+            CodexUpstreamFormat::NativeResponses => UpstreamWire::OpenAiResponses,
+            CodexUpstreamFormat::ChatCompletions => UpstreamWire::OpenAiChat,
+            CodexUpstreamFormat::Anthropic => UpstreamWire::AnthropicMessages,
+        });
+    }
+    match app_type {
+        AppType::Gemini => Some(UpstreamWire::GeminiNative),
+        AppType::Codex | AppType::GrokBuild
+            if split_endpoint_and_query(effective_endpoint)
+                .0
+                .ends_with("/chat/completions") =>
+        {
+            Some(UpstreamWire::OpenAiChat)
+        }
+        _ => None,
     }
 }
 

@@ -31,6 +31,11 @@ import type {
 import type { ProviderFormProps, ProviderFormValues } from "./ProviderForm";
 import { BasicFormFields } from "./BasicFormFields";
 import { CodexFormFields } from "./CodexFormFields";
+import {
+  toUpstreamStreamModeChoice,
+  upstreamStreamModeMeta,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { isValidBillingMultiplier } from "./BillingMultiplierField";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
@@ -190,6 +195,10 @@ export function GrokBuildProviderForm({
       initialData?.meta?.localProxyRequestOverrides?.body,
     ),
   );
+  const [upstreamStreamMode, setUpstreamStreamMode] =
+    useState<UpstreamStreamModeChoice>(() =>
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
+    );
   const [endpointAutoSelect, setEndpointAutoSelect] = useState(
     initialData?.meta?.endpointAutoSelect ?? true,
   );
@@ -475,6 +484,7 @@ export function GrokBuildProviderForm({
       customUserAgent: customUserAgent.trim() || undefined,
       billingMultiplier: billingMultiplier.trim() || undefined,
       localProxyRequestOverrides: requestOverrides.overrides,
+      upstreamStreamMode: upstreamStreamModeMeta(upstreamStreamMode),
       maxOutputTokens:
         Number.isInteger(parsedMaxOutputTokens) && parsedMaxOutputTokens > 0
           ? parsedMaxOutputTokens
@@ -608,6 +618,8 @@ export function GrokBuildProviderForm({
               onLocalProxyHeadersOverrideChange={setHeadersOverride}
               localProxyBodyOverride={bodyOverride}
               onLocalProxyBodyOverrideChange={setBodyOverride}
+              upstreamStreamMode={upstreamStreamMode}
+              onUpstreamStreamModeChange={setUpstreamStreamMode}
             />
 
             <FormItem>
