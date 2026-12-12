@@ -286,8 +286,9 @@ impl CodexCatalogToolProfile {
 }
 
 /// Reserved built-in provider IDs from OpenAI Codex's config/model-provider
-/// catalog. Keep in sync with Codex `RESERVED_MODEL_PROVIDER_IDS` (0.149:
-/// exactly these five; 0.148 is the same minus `amazon-bedrock-runtime`).
+/// catalog. Keep in sync with Codex `RESERVED_MODEL_PROVIDER_IDS` in
+/// codex-rs/config/src/config_toml.rs (0.177.3: exactly these six; `gcp` is
+/// newer than 0.149, and 0.148 also lacks `amazon-bedrock-runtime`).
 /// `oss` / `ollama-chat` are NOT reserved on 0.148/0.149 — both load as
 /// ordinary custom tables — so listing them here would strand their bearer
 /// token in the ignored top level. The frontend copy in codexConfigUtils.ts
@@ -295,6 +296,7 @@ impl CodexCatalogToolProfile {
 pub(crate) const CODEX_RESERVED_MODEL_PROVIDER_IDS: &[&str] = &[
     "amazon-bedrock",
     "amazon-bedrock-runtime",
+    "gcp",
     "openai",
     "ollama",
     "lmstudio",

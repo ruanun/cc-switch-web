@@ -1643,7 +1643,7 @@
     "cdResumeCopied": "“cd ve devam ettir” komutu kopyalandı",
     "changeTerminal": "Tercih edilen terminali değiştir",
     "changeTerminalAction": "Terminali değiştir",
-    "codexResumeNote": "Sağlayıcı değiştirildikten sonra eski oturumlar sürdürülemeyebilir: Codex, geçmişi sağlayıcı başına ayrı olarak tutar.",
+    "codexResumeNote": "Codex bir oturumu, oturumda kayıtlı sağlayıcıyla sürdürür; o sağlayıcının yapılandırması silinirse oturum sürdürülemez.",
     "noResumeOpenclaw": "OpenClaw oturumları ağ geçidi tarafından yönetilir ve bir terminalde sürdürülemez",
     "noResumeHermes": "Hermes oturumlarının komut satırından sürdürülmesi henüz desteklenmiyor",
     "noResumeAgyDesktop": "Bu oturuma Antigravity masaüstü uygulamasında devam edin",

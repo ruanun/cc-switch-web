@@ -1729,7 +1729,7 @@
     "cdResumeCopied": "\"cd 및 이어가기\" 명령을 복사했습니다.",
     "changeTerminal": "선호하는 터미널 변경",
     "changeTerminalAction": "터미널 변경",
-    "codexResumeNote": "공급자를 전환한 후에는 이전 세션을 이어가지 못할 수 있습니다. Codex는 공급자별로 기록을 별도로 유지합니다.",
+    "codexResumeNote": "Codex는 세션에 기록된 공급자로 이어갑니다. 그 공급자의 설정이 삭제되면 세션을 이어갈 수 없습니다.",
     "noResumeOpenclaw": "OpenClaw 세션은 게이트웨이에서 관리하므로 터미널에서 이어갈 수 없습니다.",
     "noResumeHermes": "명령줄에서 Hermes 세션을 이어가는 기능은 아직 지원되지 않습니다.",
     "noResumeAgyDesktop": "이 세션은 Antigravity 데스크톱 앱에서 이어가세요",

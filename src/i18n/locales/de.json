@@ -1730,7 +1730,7 @@
     "cdResumeCopied": "Befehl „cd und fortsetzen“ kopiert",
     "changeTerminal": "Bevorzugtes Terminal ändern",
     "changeTerminalAction": "Terminal ändern",
-    "codexResumeNote": "Ältere Sitzungen lassen sich nach einem Anbieterwechsel möglicherweise nicht fortsetzen: Codex führt den Verlauf pro Anbieter getrennt.",
+    "codexResumeNote": "Codex setzt eine Sitzung mit dem darin vermerkten Anbieter fort; wird dessen Konfiguration entfernt, lässt sich die Sitzung nicht mehr fortsetzen.",
     "noResumeOpenclaw": "OpenClaw-Sitzungen werden von dessen Gateway verwaltet und können nicht in einem Terminal fortgesetzt werden",
     "noResumeHermes": "Das Fortsetzen von Hermes-Sitzungen über die Befehlszeile wird noch nicht unterstützt",
     "noResumeAgyDesktop": "Setzen Sie diese Sitzung in der Antigravity-Desktop-App fort",

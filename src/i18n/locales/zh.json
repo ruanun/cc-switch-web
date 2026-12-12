@@ -1730,7 +1730,7 @@
     "cdResumeCopied": "已复制「进入目录并恢复」命令",
     "changeTerminal": "更换首选终端",
     "changeTerminalAction": "更换终端",
-    "codexResumeNote": "切换过供应商后，旧会话可能无法继续：Codex 按供应商分开保存历史。",
+    "codexResumeNote": "Codex 会话按它记下的供应商续聊；那个供应商的配置被删掉后就续不上了。",
     "noResumeOpenclaw": "OpenClaw 会话由网关管理，不能在终端恢复",
     "noResumeHermes": "暂不支持从命令行恢复 Hermes 会话",
     "noResumeAgyDesktop": "请在 Antigravity 桌面应用中继续此会话",

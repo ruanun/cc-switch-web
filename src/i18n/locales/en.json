@@ -1730,7 +1730,7 @@
     "cdResumeCopied": "“cd and resume” command copied",
     "changeTerminal": "Change preferred terminal",
     "changeTerminalAction": "Change terminal",
-    "codexResumeNote": "Older sessions may not resume after switching providers: Codex keeps history separately per provider.",
+    "codexResumeNote": "Codex resumes a session with the provider it recorded; once that provider's config is removed, the session can't resume.",
     "noResumeOpenclaw": "OpenClaw sessions are managed by its gateway and can’t be resumed in a terminal",
     "noResumeHermes": "Resuming Hermes sessions from the command line isn’t supported yet",
     "noResumeAgyDesktop": "Continue this session in the Antigravity desktop app",
