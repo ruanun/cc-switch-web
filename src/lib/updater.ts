@@ -1,14 +1,6 @@
-export type UpdateChannel = "stable" | "beta";
+import { getVersion } from "@tauri-apps/api/app";
 
-export type UpdaterPhase =
-  | "idle"
-  | "checking"
-  | "available"
-  | "downloading"
-  | "installing"
-  | "restarting"
-  | "upToDate"
-  | "error";
+export type UpdateChannel = "stable" | "beta";
 
 export interface UpdateInfo {
   currentVersion: string;
@@ -17,30 +9,65 @@ export interface UpdateInfo {
   pubDate?: string;
 }
 
-export interface UpdateProgressEvent {
-  event: "Started" | "Progress" | "Finished";
-  total?: number;
-  downloaded?: number;
+/** 自动更新在后台下好、等用户确认安装的版本（后端 `app_update::ReadyUpdate`）。 */
+export interface ReadyUpdate {
+  version: string;
+  notes?: string | null;
 }
 
-export interface UpdateHandle {
-  version: string;
-  notes?: string;
-  date?: string;
-  downloadAndInstall: (
-    onProgress?: (e: UpdateProgressEvent) => void,
-  ) => Promise<void>;
-  download?: () => Promise<void>;
-  install?: () => Promise<void>;
+/** 后端 `app_update::AutoUpdateStatus`。 */
+export interface AutoUpdateStatus {
+  /** 这台机器能不能自动安装（便携版、Linux 非 AppImage 不行） */
+  supported: boolean;
+  /** 自动下载开关是否打开 */
+  enabled: boolean;
+  downloading: boolean;
+  ready: ReadyUpdate | null;
+  /** 有应用在用路由服务：重启会切断进行中的请求 */
+  routingInUse: boolean;
 }
+
+/** 待安装版本变了的事件，载荷是 {@link ReadyUpdate}；null 表示下好的版本被撤回 */
+export const UPDATE_READY_EVENT = "app-update-ready";
 
 export interface CheckOptions {
   timeout?: number;
   channel?: UpdateChannel;
 }
 
-export {
-  checkForUpdate,
-  getCurrentVersion,
-  relaunchApp,
-} from "@platform/updater-impl";
+export async function getCurrentVersion(): Promise<string> {
+  // Web 模式没有 Tauri runtime，直接用构建期注入的版本号（与 fork 的 updater.web 行为一致）
+  if (typeof window === "undefined" || !("__TAURI__" in (window as object))) {
+    return __APP_VERSION__;
+  }
+  try {
+    return await getVersion();
+  } catch {
+    return __APP_VERSION__;
+  }
+}
+
+export async function checkForUpdate(
+  opts: CheckOptions = {},
+): Promise<
+  { status: "up-to-date" } | { status: "available"; info: UpdateInfo }
+> {
+  // 动态引入，避免在未安装插件时导致打包期问题
+  const { check } = await import("@tauri-apps/plugin-updater");
+
+  const currentVersion = await getCurrentVersion();
+  const update = await check({ timeout: opts.timeout ?? 30000 } as any);
+
+  if (!update) {
+    return { status: "up-to-date" };
+  }
+
+  const info: UpdateInfo = {
+    currentVersion,
+    availableVersion: (update as any).version ?? "",
+    notes: (update as any).notes,
+    pubDate: (update as any).date,
+  };
+
+  return { status: "available", info };
+}

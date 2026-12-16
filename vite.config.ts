@@ -151,10 +151,6 @@ export default defineConfig(({ command, mode }) => {
           __dirname,
           `./src/lib/transport/transport.impl.${platformSuffix}.ts`,
         ),
-        "@platform/updater-impl": path.resolve(
-          __dirname,
-          `./src/lib/updater.${platformSuffix}.ts`,
-        ),
         "@platform/platform-paths-impl": path.resolve(
           __dirname,
           `./src/lib/platform-paths.${platformSuffix}.ts`,

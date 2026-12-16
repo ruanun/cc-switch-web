@@ -1,19 +1,30 @@
-#![allow(non_snake_case)]
-
+#[cfg(feature = "desktop")]
 use serde_json::{json, Value};
+#[cfg(feature = "desktop")]
 use std::path::PathBuf;
+#[cfg(feature = "desktop")]
 use tauri::State;
+#[cfg(feature = "desktop")]
 use tauri_plugin_dialog::DialogExt;
 
+#[cfg(feature = "desktop")]
 use crate::database::backup::BackupEntry;
+#[cfg(feature = "desktop")]
 use crate::database::Database;
+#[cfg(feature = "desktop")]
 use crate::error::AppError;
+#[cfg(feature = "desktop")]
 use crate::import_export_support::{export_database_to_file, import_database_with_sync};
+#[cfg(feature = "desktop")]
 use crate::services::provider::ProviderService;
+#[cfg(feature = "desktop")]
 use crate::services::skill::skill_state_write_guard;
-use crate::services::sync_protocol::sync_mutex;
+#[cfg(feature = "desktop")]
 use crate::store::AppState;
+#[cfg(feature = "desktop")]
 use crate::commands::sync_support::{post_sync_warning_from_result, run_post_import_sync};
+
+use crate::services::sync_protocol::sync_mutex;
 
 async fn run_with_database_restore_lock<T, Start, Fut>(start_operation: Start) -> T
 where
@@ -27,6 +38,7 @@ where
 // ─── File import/export ──────────────────────────────────────
 
 /// 导出数据库为 SQL 备份
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn export_config_to_file(
     #[allow(non_snake_case)] filePath: String,
@@ -48,6 +60,7 @@ pub async fn export_config_to_file(
 }
 
 /// 从 SQL 备份导入数据库
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn import_config_from_file(
     #[allow(non_snake_case)] filePath: String,
@@ -65,6 +78,7 @@ pub async fn import_config_from_file(
     .map_err(|e: AppError| e.to_string())
 }
 
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn sync_current_providers_live(state: State<'_, AppState>) -> Result<Value, String> {
     let db = state.db.clone();
@@ -83,7 +97,7 @@ pub async fn sync_current_providers_live(state: State<'_, AppState>) -> Result<V
 
 // ─── File dialogs ────────────────────────────────────────────
 
-/// 保存文件对话框
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn save_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -99,7 +113,7 @@ pub async fn save_file_dialog<R: tauri::Runtime>(
     Ok(result.map(|p| p.to_string()))
 }
 
-/// 打开文件对话框
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn open_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -113,7 +127,7 @@ pub async fn open_file_dialog<R: tauri::Runtime>(
     Ok(result.map(|p| p.to_string()))
 }
 
-/// 打开 ZIP 文件选择对话框
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn open_zip_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -130,6 +144,7 @@ pub async fn open_zip_file_dialog<R: tauri::Runtime>(
 // ─── Database backup management ─────────────────────────────
 
 /// Manually create a database backup
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn create_db_backup(state: State<'_, AppState>) -> Result<String, String> {
     let db = state.db.clone();
@@ -148,12 +163,17 @@ pub async fn create_db_backup(state: State<'_, AppState>) -> Result<String, Stri
 }
 
 /// List all database backup files
+#[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn list_db_backups() -> Result<Vec<BackupEntry>, String> {
-    Database::list_backups().map_err(|e| e.to_string())
+pub async fn list_db_backups() -> Result<Vec<BackupEntry>, String> {
+    // 备份文件锁的持有方（定时备份、恢复）会在锁内等数据库，不能在主线程上等它。
+    Ok(tauri::async_runtime::spawn_blocking(Database::list_backups)
+        .await
+        .map_err(|e| e.to_string())??)
 }
 
 /// Restore database from a backup file
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn restore_db_backup(
     state: State<'_, AppState>,
@@ -183,18 +203,60 @@ pub async fn restore_db_backup(
 }
 
 /// Rename a database backup file
+#[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn rename_db_backup(
+pub async fn rename_db_backup(
     #[allow(non_snake_case)] oldFilename: String,
     #[allow(non_snake_case)] newName: String,
 ) -> Result<String, String> {
-    Database::rename_backup(&oldFilename, &newName).map_err(|e| e.to_string())
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        Database::rename_backup(&oldFilename, &newName)
+    })
+    .await
+    .map_err(|e| e.to_string())??)
 }
 
 /// Delete a database backup file
+#[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn delete_db_backup(filename: String) -> Result<(), String> {
-    Database::delete_backup(&filename).map_err(|e| e.to_string())
+pub async fn delete_db_backup(filename: String) -> Result<(), String> {
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || Database::delete_backup(&filename))
+            .await
+            .map_err(|e| e.to_string())??,
+    )
+}
+
+// ─── Backup storage overview ─────────────────────────────────
+
+/// 列出本机各类备份的位置与大小
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub async fn list_backup_locations(
+) -> Result<Vec<crate::services::backup_storage::BackupLocation>, String> {
+    tauri::async_runtime::spawn_blocking(crate::services::backup_storage::list_locations)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 删除一类备份（只认类别 id），返回释放的字节数
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub async fn delete_backup_location(id: String) -> Result<u64, String> {
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        crate::services::backup_storage::delete_location(&id)
+    })
+    .await
+    .map_err(|e| e.to_string())??)
+}
+
+/// 在文件管理器中显示一类备份所在的目录
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub async fn reveal_backup_location(handle: tauri::AppHandle, id: String) -> Result<bool, String> {
+    let dir = crate::services::backup_storage::location_dir(&id)?;
+    crate::host_open::reveal_path(&handle, &dir).map_err(|e| format!("打开文件夹失败: {e}"))?;
+    Ok(true)
 }
 
 #[cfg(test)]

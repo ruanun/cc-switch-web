@@ -5,22 +5,22 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Provider } from "@/types";
 
 const apiMocks = vi.hoisted(() => ({
   getCurrent: vi.fn(),
+  getEditorView: vi.fn(),
   getLiveProviderSettings: vi.fn(),
   getOpenClawLiveProvider: vi.fn(),
 }));
-let mockFormReady = true;
 let mockCodexManagedAccountSelected = false;
-let submitReadyCallbacks: Array<(isReady: boolean) => void> = [];
+let mockProviderKey: string | undefined;
 
 vi.mock("@/lib/api", () => ({
   providersApi: {
     getCurrent: apiMocks.getCurrent,
+    getEditorView: apiMocks.getEditorView,
   },
   vscodeApi: {
     getLiveProviderSettings: apiMocks.getLiveProviderSettings,
@@ -52,7 +52,6 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
     initialData,
     onSubmit,
-    onSubmitReadyChange,
     onManageAuthAccounts,
     isProxyTakeover,
   }: {
@@ -66,6 +65,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       iconColor?: string;
     };
     onSubmit: (values: {
+      providerKey?: string;
       name: string;
       websiteUrl: string;
       notes?: string;
@@ -74,23 +74,17 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       icon?: string;
       iconColor?: string;
     }) => void;
-    onSubmitReadyChange?: (isReady: boolean) => void;
     onManageAuthAccounts?: (target: "codex_oauth") => void;
     isProxyTakeover?: boolean;
     appId?: string;
   }) => {
-    useEffect(() => {
-      if (onSubmitReadyChange) {
-        submitReadyCallbacks.push(onSubmitReadyChange);
-        onSubmitReadyChange(mockFormReady);
-      }
-    }, [onSubmitReadyChange]);
     return (
       <form
         id="provider-form"
         onSubmit={(event) => {
           event.preventDefault();
           onSubmit({
+            providerKey: mockProviderKey,
             name: initialData.name ?? "",
             websiteUrl: initialData.websiteUrl ?? "",
             notes: initialData.notes,
@@ -135,104 +129,212 @@ vi.mock("@/components/providers/AuthSettingsPanel", () => ({
 
 import { EditProviderDialog } from "@/components/providers/EditProviderDialog";
 
+const liveConflict = (key: string) =>
+  new Error(JSON.stringify({ code: "LIVE_EDIT_CONFLICT", keys: [key] }));
+
 describe("EditProviderDialog", () => {
   beforeEach(() => {
-    mockFormReady = true;
     mockCodexManagedAccountSelected = false;
-    submitReadyCallbacks = [];
+    mockProviderKey = undefined;
     apiMocks.getCurrent.mockReset();
+    apiMocks.getEditorView.mockReset();
+    apiMocks.getEditorView.mockImplementation(
+      async (_app: string, settingsConfig: Record<string, unknown>) => ({
+        settings: settingsConfig,
+        inactive: [],
+      }),
+    );
     apiMocks.getLiveProviderSettings.mockReset();
     apiMocks.getOpenClawLiveProvider.mockReset();
   });
 
-  it("保留 Codex 数据库中的 modelCatalog，避免 live 配置缺字段时清空模型映射", async () => {
-    const dbModelCatalog = {
-      models: [
-        {
-          model: "deepseek-v4-flash",
-          displayName: "DeepSeek V4 Flash",
-          contextWindow: 1000000,
-        },
-      ],
+  it.each(["claude", "codex", "gemini", "grokbuild"] as const)(
+    "ignores an old %s save conflict without replacing the current conflict",
+    async (appId) => {
+      let rejectPrevious!: (error: Error) => void;
+      const props = {
+        appId,
+        provider: { id: "previous", name: "Previous", settingsConfig: {} },
+        onOpenChange: vi.fn(),
+        onSubmit: vi
+          .fn()
+          .mockImplementationOnce(
+            () =>
+              new Promise<void>((_, reject) => {
+                rejectPrevious = reject;
+              }),
+          )
+          .mockRejectedValueOnce(liveConflict("current-setting"))
+          .mockResolvedValue(undefined),
+      };
+      const { rerender } = render(<EditProviderDialog open {...props} />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "common.save" }),
+      );
+      await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(1));
+      rerender(<EditProviderDialog open={false} {...props} />);
+      rerender(
+        <EditProviderDialog
+          open
+          {...props}
+          provider={{ ...props.provider, id: "current", name: "Current" }}
+        />,
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "common.save" }),
+      );
+      await screen.findByText("• current-setting");
+
+      await act(async () => rejectPrevious(liveConflict("previous-setting")));
+      expect(screen.queryByText("• previous-setting")).not.toBeInTheDocument();
+      expect(screen.getByText("• current-setting")).toBeInTheDocument();
+      expect(props.onOpenChange).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "用我的修改覆盖" }));
+      await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(3));
+      expect(props.onSubmit.mock.calls[2][0]).toMatchObject({
+        provider: { id: "current" },
+        editorSave: { onConflict: "keepMine" },
+      });
+      await waitFor(() =>
+        expect(props.onOpenChange).toHaveBeenCalledWith(false),
+      );
+    },
+  );
+
+  it("does not restore a previous conflict when reopening the same provider", async () => {
+    const props = {
+      appId: "claude" as const,
+      provider: { id: "example", name: "Example", settingsConfig: {} },
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn().mockRejectedValue(liveConflict("previous-setting")),
+    };
+    const { rerender } = render(<EditProviderDialog open {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "common.save" }));
+    await screen.findByText("• previous-setting");
+    rerender(<EditProviderDialog open={false} {...props} />);
+    rerender(<EditProviderDialog open {...props} />);
+    await screen.findByRole("button", { name: "common.save" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the current conflict usable when a previous conflict retry finishes", async () => {
+    let finishPreviousRetry!: () => void;
+    const props = {
+      appId: "claude" as const,
+      provider: { id: "previous", name: "Previous", settingsConfig: {} },
+      onOpenChange: vi.fn(),
+      onSubmit: vi
+        .fn()
+        .mockRejectedValueOnce(liveConflict("previous-setting"))
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finishPreviousRetry = resolve;
+            }),
+        )
+        .mockRejectedValueOnce(liveConflict("current-setting"))
+        .mockResolvedValue(undefined),
+    };
+    const { rerender } = render(<EditProviderDialog open {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "common.save" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "用我的修改覆盖",
+      }),
+    );
+    await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(2));
+    rerender(<EditProviderDialog open={false} {...props} />);
+    rerender(
+      <EditProviderDialog
+        open
+        {...props}
+        provider={{ ...props.provider, id: "current", name: "Current" }}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "common.save" }));
+    await screen.findByText("• current-setting");
+    const keepTheirs = screen.getByRole("button", {
+      name: "保留外部修改",
+    });
+    expect(keepTheirs).toBeEnabled();
+    await act(async () => finishPreviousRetry());
+    expect(screen.getByText("• current-setting")).toBeInTheDocument();
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+    fireEvent.click(keepTheirs);
+    await waitFor(() => expect(props.onSubmit).toHaveBeenCalledTimes(4));
+    expect(props.onSubmit.mock.calls[3][0]).toMatchObject({
+      provider: { id: "current" },
+      editorSave: { onConflict: "keepTheirs" },
+    });
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("keeps the list visible until the initial editor projection is ready", async () => {
+    let resolveView!: (view: {
+      settings: Record<string, unknown>;
+      inactive: string[];
+    }) => void;
+    apiMocks.getEditorView.mockReturnValue(
+      new Promise((resolve) => {
+        resolveView = resolve;
+      }),
+    );
+    const provider: Provider = {
+      id: "delayed",
+      name: "Delayed",
+      settingsConfig: { auth: {}, config: "" },
+    };
+    const props = {
+      provider,
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+      appId: "codex" as const,
+    };
+    const { rerender } = render(<EditProviderDialog open {...props} />);
+    expect(screen.queryByText("common.loading")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "common.save" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-config")).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveView({ settings: provider.settingsConfig, inactive: [] });
+    });
+    expect(screen.getByTestId("settings-config")).toBeInTheDocument();
+
+    rerender(<EditProviderDialog open={false} {...props} />);
+    rerender(<EditProviderDialog open {...props} />);
+    expect(screen.queryByTestId("settings-config")).not.toBeInTheDocument();
+    rerender(<EditProviderDialog open={false} {...props} />);
+    await act(async () => {
+      resolveView({ settings: provider.settingsConfig, inactive: [] });
+    });
+    expect(screen.queryByTestId("settings-config")).not.toBeInTheDocument();
+  });
+
+  it("Codex 显示后端算出的切换投影，并把它作为保存时三方比较的基准", async () => {
+    const modelCatalog = {
+      models: [{ model: "deepseek-v4-flash", contextWindow: 1000000 }],
     };
     const provider: Provider = {
       id: "deepseek",
       name: "DeepSeek",
       category: "aggregator",
       settingsConfig: {
-        auth: {
-          OPENAI_API_KEY: "db-key",
-        },
+        auth: { OPENAI_API_KEY: "db-key" },
         config: 'model_provider = "custom"\nmodel = "deepseek-v4-flash"\n',
-        modelCatalog: dbModelCatalog,
+        modelCatalog,
       },
     };
-    const liveSettings = {
-      auth: {
-        OPENAI_API_KEY: "live-key",
-      },
-      config: 'model_provider = "custom"\nmodel = "deepseek-v4-pro"\n',
-    };
-    const handleSubmit = vi.fn().mockResolvedValue(undefined);
-
-    apiMocks.getCurrent.mockResolvedValue(provider.id);
-    apiMocks.getLiveProviderSettings.mockResolvedValue(liveSettings);
-
-    render(
-      <EditProviderDialog
-        open
-        provider={provider}
-        onOpenChange={vi.fn()}
-        onSubmit={handleSubmit}
-        appId="codex"
-      />,
-    );
-
-    await waitFor(() => {
-      expect(
-        JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
-      ).toEqual({
-        ...liveSettings,
-        modelCatalog: dbModelCatalog,
-      });
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
-
-    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
-    expect(handleSubmit.mock.calls[0][0].provider.settingsConfig).toEqual({
-      ...liveSettings,
-      modelCatalog: dbModelCatalog,
-    });
-  });
-
-  it("uses the current Codex live bearer with the stored provider auth template", async () => {
-    const provider: Provider = {
-      id: "provider-a",
-      name: "Provider A",
-      category: "custom",
-      settingsConfig: {
-        auth: {
-          OPENAI_API_KEY: "sk-db-stale",
-          provider_note: "keep-me",
-        },
-        config:
-          'model_provider = "custom"\n[model_providers.custom]\nbase_url = "https://proxy.example/v1"\n',
-      },
-    };
-    const liveSettings = {
-      // Shared auth.json belongs to another provider / official login cache.
-      auth: {
-        OPENAI_API_KEY: "sk-shared-other-provider",
-        tokens: { account_id: "shared-account" },
-      },
+    const view = {
+      auth: { OPENAI_API_KEY: "db-key" },
       config:
-        'model_provider = "custom"\n[model_providers.custom]\nbase_url = "https://proxy.example/v1"\nexperimental_bearer_token = "sk-provider-a"\n',
+        'approval_policy = "never"\nmodel_provider = "custom"\nmodel = "deepseek-v4-flash"\n',
+      modelCatalog,
     };
+    apiMocks.getEditorView.mockResolvedValue({ settings: view, inactive: [] });
     const handleSubmit = vi.fn().mockResolvedValue(undefined);
-
-    apiMocks.getCurrent.mockResolvedValue(provider.id);
-    apiMocks.getLiveProviderSettings.mockResolvedValue(liveSettings);
 
     render(
       <EditProviderDialog
@@ -244,84 +346,157 @@ describe("EditProviderDialog", () => {
       />,
     );
 
-    const expectedSettings = {
-      ...liveSettings,
-      auth: {
-        OPENAI_API_KEY: "sk-provider-a",
-        provider_note: "keep-me",
-      },
-    };
-
     await waitFor(() => {
       expect(
         JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
-      ).toEqual(expectedSettings);
+      ).toEqual(view);
     });
+    expect(apiMocks.getEditorView).toHaveBeenCalledWith(
+      "codex",
+      provider.settingsConfig,
+      "aggregator",
+      provider.id,
+      undefined,
+    );
+    expect(apiMocks.getLiveProviderSettings).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
 
     await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
-    expect(handleSubmit.mock.calls[0][0].provider.settingsConfig).toEqual(
-      expectedSettings,
-    );
+    const payload = handleSubmit.mock.calls[0][0];
+    expect(payload.provider.settingsConfig).toEqual(view);
+    expect(payload.editorSave).toEqual({ base: view, onConflict: "refuse" });
   });
 
-  it("does not convert an OAuth-only Codex provider into an API-key provider", async () => {
+  it.each([undefined, "openai_responses"] as const)(
+    "passes stored Copilot metadata to the edit projection (%s)",
+    async (format) => {
+      const provider: Provider = {
+        id: "copilot-card",
+        name: "GitHub Copilot",
+        category: "third_party",
+        settingsConfig: {
+          auth: {},
+          config:
+            'model_provider = "custom"\n[model_providers.custom]\nbase_url = "https://api.githubcopilot.com"\nrequires_openai_auth = true\n',
+        },
+        meta: {
+          providerType: "github_copilot",
+          apiFormat: format ?? "openai_chat",
+          ...(format ? { codexCopilotApiFormat: format } : {}),
+          authBinding: {
+            source: "managed_account",
+            authProvider: "github_copilot",
+            accountId: "copilot-account",
+          },
+        },
+      };
+      const handleSubmit = vi.fn().mockResolvedValue(undefined);
+      render(
+        <EditProviderDialog
+          open
+          provider={provider}
+          onOpenChange={vi.fn()}
+          onSubmit={handleSubmit}
+          appId="codex"
+        />,
+      );
+      await waitFor(() =>
+        expect(apiMocks.getEditorView).toHaveBeenCalledWith(
+          "codex",
+          provider.settingsConfig,
+          provider.category,
+          provider.id,
+          provider.meta,
+        ),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+      await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+      const payload = handleSubmit.mock.calls[0][0];
+      expect(payload.originalId).toBe(provider.id);
+      expect(payload.provider.meta).toEqual(provider.meta);
+      expect(payload.editorSave.base).toEqual(provider.settingsConfig);
+    },
+  );
+
+  it.each([
+    [
+      "gemini",
+      {
+        env: { GEMINI_API_KEY: "db-key", GEMINI_MODEL: "m" },
+        config: {},
+      },
+      {
+        env: { GEMINI_SANDBOX: "docker", GEMINI_API_KEY: "db-key" },
+        config: { ui: { theme: "dark" } },
+      },
+    ],
+    [
+      "grokbuild",
+      { config: '[models]\ndefault = "grok-4.5"\n' },
+      { config: '[ui]\ntheme = "dark"\n\n[models]\ndefault = "grok-4.5"\n' },
+    ],
+  ] as const)(
+    "%s 也显示切换投影，并把它作为保存时三方比较的基准",
+    async (appId, settingsConfig, view) => {
+      const provider: Provider = {
+        id: "p",
+        name: "P",
+        category: "custom",
+        settingsConfig: settingsConfig as Record<string, unknown>,
+      };
+      apiMocks.getEditorView.mockResolvedValue({
+        settings: view,
+        inactive: [],
+      });
+      const handleSubmit = vi.fn().mockResolvedValue(undefined);
+
+      render(
+        <EditProviderDialog
+          open
+          provider={provider}
+          onOpenChange={vi.fn()}
+          onSubmit={handleSubmit}
+          appId={appId}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(
+          JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
+        ).toEqual(view);
+      });
+      expect(apiMocks.getEditorView).toHaveBeenCalledWith(
+        appId,
+        provider.settingsConfig,
+        "custom",
+        provider.id,
+        undefined,
+      );
+      expect(apiMocks.getCurrent).not.toHaveBeenCalled();
+      expect(apiMocks.getLiveProviderSettings).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+      await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+      expect(handleSubmit.mock.calls[0][0].editorSave).toEqual({
+        base: view,
+        onConflict: "refuse",
+      });
+    },
+  );
+
+  it("Codex 读不了配置文件时退回显示保存的供应商配置", async () => {
     const provider: Provider = {
-      id: "oauth-provider",
-      name: "OAuth Provider",
+      id: "relay",
+      name: "Relay",
       category: "custom",
       settingsConfig: {
-        auth: {
-          auth_mode: "chatgpt",
-          tokens: { account_id: "stored-account" },
-        },
+        auth: { OPENAI_API_KEY: "db-key" },
         config: 'model_provider = "custom"\n',
       },
     };
-    const liveSettings = {
-      auth: {
-        auth_mode: "chatgpt",
-        tokens: { account_id: "live-account" },
-      },
-      config:
-        'model_provider = "custom"\nexperimental_bearer_token = "sk-route-only"\n',
-    };
-
-    apiMocks.getCurrent.mockResolvedValue(provider.id);
-    apiMocks.getLiveProviderSettings.mockResolvedValue(liveSettings);
-
-    render(
-      <EditProviderDialog
-        open
-        provider={provider}
-        onOpenChange={vi.fn()}
-        onSubmit={vi.fn()}
-        appId="codex"
-      />,
-    );
-
-    await waitFor(() => {
-      expect(
-        JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
-      ).toEqual(liveSettings);
-    });
-  });
-
-  it("does not let a stored bearer override a non-current Codex provider auth", async () => {
-    const provider: Provider = {
-      id: "provider-a",
-      name: "Provider A",
-      category: "custom",
-      settingsConfig: {
-        auth: { OPENAI_API_KEY: "sk-db-authoritative" },
-        config:
-          'model_provider = "custom"\nexperimental_bearer_token = "sk-leftover-live"\n',
-      },
-    };
+    apiMocks.getEditorView.mockRejectedValue(new Error("broken config.toml"));
     const handleSubmit = vi.fn().mockResolvedValue(undefined);
-
-    apiMocks.getCurrent.mockResolvedValue("provider-b");
 
     render(
       <EditProviderDialog
@@ -333,21 +508,17 @@ describe("EditProviderDialog", () => {
       />,
     );
 
-    await waitFor(() => expect(apiMocks.getCurrent).toHaveBeenCalledTimes(1));
-    expect(apiMocks.getLiveProviderSettings).not.toHaveBeenCalled();
-    expect(
-      JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
-    ).toEqual(provider.settingsConfig);
-
+    await waitFor(() => {
+      expect(
+        JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
+      ).toEqual(provider.settingsConfig);
+    });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
-
     await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
-    expect(handleSubmit.mock.calls[0][0].provider.settingsConfig).toEqual(
-      provider.settingsConfig,
-    );
+    expect(handleSubmit.mock.calls[0][0].editorSave).toBeUndefined();
   });
 
-  it("代理接管中编辑 Codex 供应商时展示数据库配置而不是读取 live 代理配置", async () => {
+  it("代理模式下编辑 Codex 供应商也显示它自己的关键字段，不读 live 里的代理契约", async () => {
     const provider: Provider = {
       id: "deepseek",
       name: "DeepSeek",
@@ -360,15 +531,6 @@ describe("EditProviderDialog", () => {
           'model_provider = "custom"\n[model_providers.custom]\nbase_url = "https://api.deepseek.com/v1"\n',
       },
     };
-
-    apiMocks.getCurrent.mockResolvedValue(provider.id);
-    apiMocks.getLiveProviderSettings.mockResolvedValue({
-      auth: {
-        OPENAI_API_KEY: "PROXY_MANAGED",
-      },
-      config:
-        'model_provider = "custom"\n[model_providers.custom]\nbase_url = "http://127.0.0.1:15721/v1"\nexperimental_bearer_token = "PROXY_MANAGED"\n',
-    });
 
     render(
       <EditProviderDialog
@@ -386,9 +548,18 @@ describe("EditProviderDialog", () => {
     });
 
     expect(apiMocks.getLiveProviderSettings).not.toHaveBeenCalled();
-    expect(
-      JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
-    ).toEqual(provider.settingsConfig);
+    await waitFor(() => {
+      expect(
+        JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
+      ).toEqual(provider.settingsConfig);
+    });
+    expect(apiMocks.getEditorView).toHaveBeenCalledWith(
+      "codex",
+      provider.settingsConfig,
+      "custom",
+      provider.id,
+      undefined,
+    );
   });
 
   it("clears the nested auth panel before the dialog reopens", async () => {
@@ -405,7 +576,7 @@ describe("EditProviderDialog", () => {
     };
     const { rerender } = render(<EditProviderDialog open {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "manage-auth" }));
+    fireEvent.click(await screen.findByRole("button", { name: "manage-auth" }));
     expect(screen.getByTestId("auth-settings-panel")).toHaveTextContent(
       "codex_oauth",
     );
@@ -440,6 +611,7 @@ describe("EditProviderDialog", () => {
       />,
     );
 
+    await screen.findByTestId("settings-config");
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
@@ -472,6 +644,7 @@ describe("EditProviderDialog", () => {
       />,
     );
 
+    await screen.findByTestId("settings-config");
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
@@ -527,36 +700,66 @@ describe("EditProviderDialog", () => {
     );
   });
 
-  it("重新打开 Pi 编辑表单后忽略上一轮的就绪回调", async () => {
+  it.each(["pi", "omp"] as const)(
+    "submits the renamed %s provider key with its original ID",
+    async (appId) => {
+      const provider: Provider = {
+        id: "saved-provider",
+        name: "Saved provider",
+        settingsConfig: { baseUrl: "https://api.example.com/v1" },
+      };
+      mockProviderKey = "renamed-provider";
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      render(
+        <EditProviderDialog
+          open
+          provider={provider}
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+          appId={appId}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({
+        originalId: "saved-provider",
+        provider: { id: "renamed-provider" },
+      });
+    },
+  );
+
+  it("does not reload editorView when isProxyTakeover changes mid-edit", async () => {
     const provider: Provider = {
-      id: "pi-provider",
-      name: "Pi Provider",
-      settingsConfig: { models: [{ id: "model" }] },
+      id: "claude-provider",
+      name: "Claude Provider",
+      settingsConfig: {
+        env: { ANTHROPIC_BASE_URL: "https://api.example.com" },
+      },
     };
+    apiMocks.getEditorView.mockResolvedValue({
+      settings: { env: { ANTHROPIC_BASE_URL: "https://api.example.com" } },
+      inactive: [],
+    });
+
     const props = {
       provider,
       onOpenChange: vi.fn(),
       onSubmit: vi.fn(),
-      appId: "pi" as const,
+      appId: "claude" as const,
     };
-    const { rerender } = render(<EditProviderDialog open {...props} />);
+    const { rerender } = render(
+      <EditProviderDialog open {...props} isProxyTakeover={false} />,
+    );
 
-    const saveButton = await screen.findByRole("button", {
-      name: "common.save",
-    });
-    await waitFor(() => expect(saveButton).toBeEnabled());
-    const staleCallback = submitReadyCallbacks.at(-1);
-    expect(staleCallback).toBeDefined();
+    await waitFor(() =>
+      expect(apiMocks.getEditorView).toHaveBeenCalledTimes(1),
+    );
+    await screen.findByRole("button", { name: "common.save" });
 
-    rerender(<EditProviderDialog open={false} {...props} />);
-    mockFormReady = false;
-    rerender(<EditProviderDialog open {...props} />);
-    const reopenedButton = await screen.findByRole("button", {
-      name: "common.save",
-    });
-    await waitFor(() => expect(reopenedButton).toBeDisabled());
+    rerender(<EditProviderDialog open {...props} isProxyTakeover={true} />);
+    await act(async () => {});
 
-    act(() => staleCallback?.(true));
-    expect(reopenedButton).toBeDisabled();
+    expect(apiMocks.getEditorView).toHaveBeenCalledTimes(1);
   });
 });

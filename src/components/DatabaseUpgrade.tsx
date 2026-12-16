@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke, listen } from "@/lib/transport";
+import { isWebMode } from "@/lib/webMode";
 import { exit } from "@tauri-apps/plugin-process";
 import {
   Database,
@@ -61,6 +61,11 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      // Web 部署没有「升级应用」这条出路：数据库在服务器上，直接提示换服务器版本
+      if (isWebMode()) {
+        if (!cancelled) setPhase("incompatible");
+        return;
+      }
       try {
         const version = await invoke<string | null>(
           "check_app_update_available",
@@ -96,7 +101,7 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
       unlistenRef.current?.();
       unlistenRef.current = await listen<DownloadProgress>(
         "update-download-progress",
-        (e) => setProgress(e.payload),
+        (progress) => setProgress(progress),
       );
       // 成功时后端会下载+安装+重启，不会返回；返回 false 表示无可用更新。
       const updating = await invoke<boolean>("install_update_and_restart");
@@ -124,18 +129,18 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
   const isIncompatible = phase === "incompatible";
   const accent = isIncompatible
     ? {
-        chip: "bg-red-100 text-red-600 dark:bg-red-950/50 dark:text-red-400",
+        chip: "bg-danger-soft text-danger-text",
         Icon: AlertTriangle,
       }
     : {
-        chip: "bg-amber-100 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400",
+        chip: "bg-warning-soft text-warning-text",
         Icon: Database,
       };
   const AccentIcon = accent.Icon;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
-      <div className="w-full max-w-lg space-y-5 rounded-2xl border border-border/60 bg-card/80 p-7 shadow-xl">
+    <div className="flex min-h-screen items-center justify-center bg-surface p-6 text-fg-1">
+      <div className="w-full max-w-lg space-y-5 rounded-2xl border border-border/60 bg-surface p-7 shadow-xl">
         <div className="flex items-start gap-4">
           <div
             className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${accent.chip}`}
@@ -146,14 +151,14 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
             <h1 className="text-lg font-semibold">
               {t("dbUpgrade.title", "数据库版本过新")}
             </h1>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-fg-2">
               {t(
                 "dbUpgrade.description",
                 "当前数据库由更新版本的 CC Switch 创建，需要升级应用后才能继续使用。升级不会删除你的数据。",
               )}
             </p>
             {dbVersion != null && supportedVersion != null && (
-              <p className="pt-0.5 text-xs text-muted-foreground tabular-nums">
+              <p className="pt-0.5 text-xs text-fg-2 tabular-nums">
                 {t("dbUpgrade.versionInfo", {
                   db: dbVersion,
                   supported: supportedVersion,
@@ -165,7 +170,7 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         </div>
 
         {/* 错误详情 / 数据库路径 */}
-        <div className="space-y-1 rounded-lg border border-border/50 bg-muted/40 p-3 text-xs text-muted-foreground">
+        <div className="selectable space-y-1 rounded-lg border border-border/50 bg-subtle p-3 text-xs text-fg-2">
           {payload.error && (
             <p className="break-words font-mono">{payload.error}</p>
           )}
@@ -177,14 +182,14 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         </div>
 
         {phase === "checking" && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <p className="flex items-center gap-2 text-sm text-fg-2">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t("dbUpgrade.checking", "正在检查可用更新…")}
           </p>
         )}
 
         {phase === "upgradable" && availableVersion && (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-fg-2">
             {t("dbUpgrade.updateAvailable", {
               version: availableVersion,
               defaultValue: "发现新版本 v{{version}}，升级后即可继续使用。",
@@ -193,7 +198,7 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         )}
 
         {phase === "incompatible" && (
-          <div className="space-y-2 rounded-lg border border-red-300/60 bg-red-50 p-3 text-sm text-red-700 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-300">
+          <div className="space-y-2 rounded-lg border border-transparent bg-danger-soft p-3 text-sm text-danger-text">
             <p className="font-medium">
               {t("dbUpgrade.incompatibleTitle", "升级也无法解决")}
             </p>
@@ -211,28 +216,26 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         {phase === "updating" && (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-sm">
-              <span className="flex items-center gap-2 text-muted-foreground">
+              <span className="flex items-center gap-2 text-fg-2">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 {percent === null
                   ? t("dbUpgrade.preparing", "正在准备更新…")
                   : t("dbUpgrade.downloading", "正在下载更新…")}
               </span>
               {percent !== null && (
-                <span className="tabular-nums text-muted-foreground">
-                  {percent}%
-                </span>
+                <span className="tabular-nums text-fg-2">{percent}%</span>
               )}
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-subtle">
               <div
-                className={`h-full rounded-full bg-amber-500 transition-all duration-200 ${
+                className={`h-full rounded-full bg-warning transition-all duration-200 ${
                   percent === null ? "w-1/3 animate-pulse" : ""
                 }`}
                 style={percent === null ? undefined : { width: `${percent}%` }}
               />
             </div>
             {progress && (
-              <p className="text-right text-xs tabular-nums text-muted-foreground">
+              <p className="text-right text-xs tabular-nums text-fg-2">
                 {fmtMB(progress.downloaded)} MB
                 {progress.total ? ` / ${fmtMB(progress.total)} MB` : ""}
               </p>
@@ -241,7 +244,7 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         )}
 
         {phase === "error" && errorMsg && (
-          <p className="rounded-lg border border-red-300/60 bg-red-50 p-3 text-sm text-red-700 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-300">
+          <p className="rounded-lg border border-transparent bg-danger-soft p-3 text-sm text-danger-text">
             {errorMsg}
           </p>
         )}
@@ -250,7 +253,7 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
           {(phase === "upgradable" || phase === "error") && (
             <Button
               onClick={startUpgrade}
-              className="gap-2 bg-amber-500 text-white hover:bg-amber-600"
+              className="gap-2 bg-warning text-white hover:bg-warning"
             >
               {phase === "error" ? (
                 <RefreshCw className="h-4 w-4" />
@@ -268,7 +271,9 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
               variant="outline"
               className="gap-2"
               onClick={() =>
-                void invoke("open_external", { url: RELEASES_URL })
+                isWebMode()
+                  ? void window.open(RELEASES_URL, "_blank", "noopener")
+                  : void invoke("open_external", { url: RELEASES_URL })
               }
             >
               <ExternalLink className="h-4 w-4" />
@@ -286,18 +291,18 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
             {t("dbUpgrade.openConfigDir", "打开配置目录")}
           </Button>
 
-          <Button
-            variant="ghost"
-            className="ml-auto text-muted-foreground"
-            onClick={() => void exit(0)}
-            disabled={phase === "updating"}
-          >
-            {t("dbUpgrade.quit", "退出")}
-          </Button>
+          {!isWebMode() && (
+            <Button
+              variant="ghost"
+              className="ml-auto text-fg-2"
+              onClick={() => void exit(0)}
+              disabled={phase === "updating"}
+            >
+              {t("dbUpgrade.quit", "退出")}
+            </Button>
+          )}
         </div>
       </div>
     </div>
   );
 }
-
-export default DatabaseUpgrade;

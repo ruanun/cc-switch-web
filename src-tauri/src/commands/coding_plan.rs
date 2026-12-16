@@ -1,3 +1,4 @@
+#[cfg(feature = "desktop")]
 use crate::services::subscription::SubscriptionQuota;
 
 #[cfg(feature = "desktop")]

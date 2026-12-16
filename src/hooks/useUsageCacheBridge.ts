@@ -1,11 +1,10 @@
-import { useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api/types";
 import type { UsageResult } from "@/types";
-import type { SubscriptionQuota } from "@/types/subscription";
+import type { AgyAccountQuota, SubscriptionQuota } from "@/types/subscription";
 import { usageKeys } from "@/lib/query/usage";
 import { subscriptionKeys } from "@/lib/query/subscription";
-import { listen, type UnlistenFn } from "@/lib/transport";
+import { useTauriEvent } from "./useTauriEvent";
 
 type UsageCacheUpdatedPayload =
   | {
@@ -18,7 +17,36 @@ type UsageCacheUpdatedPayload =
       kind: "subscription";
       appType: AppId;
       data: SubscriptionQuota;
+    }
+  | {
+      kind: "agy_account";
+      accountId: string;
+      data: AgyAccountQuota;
     };
+
+function setQuotaIfNewer<T extends SubscriptionQuota>(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  data: T,
+) {
+  const queriedAt = data.queriedAt;
+  if (
+    typeof queriedAt !== "number" ||
+    !Number.isFinite(queriedAt) ||
+    queriedAt <= 0
+  ) {
+    return;
+  }
+  const existing = queryClient.getQueryState<T>(queryKey);
+  const existingAt = Math.max(
+    existing?.data?.queriedAt ?? existing?.dataUpdatedAt ?? 0,
+    existing?.errorUpdatedAt ?? 0,
+  );
+  if (queriedAt <= existingAt) {
+    return;
+  }
+  queryClient.setQueryData<T>(queryKey, data, { updatedAt: queriedAt });
+}
 
 /**
  * 后端 `UsageCache` 写入后会 emit `usage-cache-updated`，本 hook 把 payload 同步到
@@ -28,38 +56,25 @@ type UsageCacheUpdatedPayload =
 export function useUsageCacheBridge() {
   const queryClient = useQueryClient();
 
-  useEffect(() => {
-    let unlisten: UnlistenFn | undefined;
-    let disposed = false;
-
-    (async () => {
-      const off = await listen<UsageCacheUpdatedPayload>(
-        "usage-cache-updated",
-        (payload) => {
-          if (payload.kind === "script") {
-            queryClient.setQueryData<UsageResult>(
-              usageKeys.script(payload.providerId, payload.appType),
-              payload.data,
-            );
-          } else if (payload.kind === "subscription") {
-            queryClient.setQueryData<SubscriptionQuota>(
-              subscriptionKeys.quota(payload.appType),
-              payload.data,
-            );
-          }
-        },
+  useTauriEvent<UsageCacheUpdatedPayload>("usage-cache-updated", (payload) => {
+    if (payload.kind === "script") {
+      queryClient.setQueryData<UsageResult>(
+        usageKeys.script(payload.providerId, payload.appType),
+        payload.data,
       );
-
-      if (disposed) {
-        off();
+    } else if (payload.kind === "subscription") {
+      const key = subscriptionKeys.quota(payload.appType);
+      if (payload.appType === "agy" && payload.data.success) {
+        setQuotaIfNewer(queryClient, key, payload.data);
       } else {
-        unlisten = off;
+        queryClient.setQueryData<SubscriptionQuota>(key, payload.data);
       }
-    })();
-
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [queryClient]);
+    } else if (payload.kind === "agy_account" && payload.data.success) {
+      setQuotaIfNewer(
+        queryClient,
+        ["agy_oauth", "quota", payload.accountId],
+        payload.data,
+      );
+    }
+  });
 }

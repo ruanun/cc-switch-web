@@ -9,7 +9,7 @@ use axum::{
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
 use crate::rpc::{RpcError, RpcRequest, RpcResponse};
@@ -65,7 +65,8 @@ pub async fn upgrade_handler(
 
 async fn handle_socket(socket: WebSocket, state: Arc<ServerState>) {
     let (mut ws_sender, mut ws_receiver) = socket.split();
-    let mut subscriptions: HashSet<String> = HashSet::new();
+    // 订阅集合由消息循环和事件转发任务共享（事件任务只读）。
+    let subscriptions: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
 
     // Channel for sending responses back to the WebSocket
     let (tx, mut rx) = mpsc::channel::<String>(32);
@@ -82,12 +83,16 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServerState>) {
     // Event subscription task
     let mut event_rx = state.event_bus.subscribe();
     let event_tx = tx.clone();
+    let event_subs = Arc::clone(&subscriptions);
     let event_task = tokio::spawn(async move {
-        let local_subs: HashSet<String> = HashSet::new();
         loop {
             match event_rx.recv().await {
                 Ok(event) => {
-                    if local_subs.contains(&event.name) {
+                    let subscribed = event_subs
+                        .lock()
+                        .map(|subs| subs.contains(&event.name))
+                        .unwrap_or(false);
+                    if subscribed {
                         let notification = RpcResponse::notification(
                             "event",
                             serde_json::json!({
@@ -109,7 +114,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServerState>) {
     // Message receiving loop
     while let Some(Ok(msg)) = ws_receiver.next().await {
         if let Message::Text(text) = msg {
-            if let Some(response) = handle_message(&state, &mut subscriptions, &text).await {
+            if let Some(response) = handle_message(&state, &subscriptions, &text).await {
                 if tx.send(response).await.is_err() {
                     break;
                 }
@@ -125,7 +130,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServerState>) {
 
 async fn handle_message(
     state: &Arc<ServerState>,
-    subscriptions: &mut HashSet<String>,
+    subscriptions: &Arc<Mutex<HashSet<String>>>,
     text: &str,
 ) -> Option<String> {
     let request: RpcRequest = match serde_json::from_str(text) {
@@ -152,7 +157,9 @@ async fn handle_message(
                 .get("event")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            subscriptions.insert(event.to_string());
+            if let Ok(mut subs) = subscriptions.lock() {
+                subs.insert(event.to_string());
+            }
             RpcResponse::success(id, serde_json::json!({ "ok": true }))
         }
         "event.unsubscribe" => {
@@ -161,7 +168,9 @@ async fn handle_message(
                 .get("event")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            subscriptions.remove(event);
+            if let Ok(mut subs) = subscriptions.lock() {
+                subs.remove(event);
+            }
             RpcResponse::success(id, serde_json::json!({ "ok": true }))
         }
         "ping" => RpcResponse::success(id, serde_json::json!({ "pong": true })),

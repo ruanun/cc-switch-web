@@ -5,7 +5,7 @@ import React, {
   useEffect,
   useCallback,
 } from "react";
-import { authApi } from "@/lib/api/auth";
+import { checkStatus, checkSession, login as apiLogin } from "@/lib/api/auth";
 
 interface AuthContextValue {
   isLoading: boolean;
@@ -29,11 +29,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setError(null);
 
       try {
-        const statusRes = await authApi.checkStatus();
+        const statusRes = await checkStatus();
         setAuthEnabled(statusRes.enabled);
 
         if (statusRes.enabled) {
-          const sessionRes = await authApi.checkSession();
+          const sessionRes = await checkSession();
           setIsAuthenticated(sessionRes.valid);
         } else {
           setIsAuthenticated(true);
@@ -57,7 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
 
     try {
-      const res = await authApi.login(password);
+      const res = await apiLogin(password);
 
       if (res.success) {
         // Reload page to establish new WebSocket connection with auth cookie

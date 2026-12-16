@@ -38,6 +38,15 @@ impl ServerState {
                 payload,
             });
         }));
+        // 进度类命令（会话索引同步、MCP 连通性检查）在 core 门面里经这个发布器
+        // 把中间进度转发到 ws 事件通道，替代桌面的 AppHandle.emit / tauri Channel。
+        let progress_events = event_bus.clone();
+        cc_switch_core::set_web_event_publisher(Arc::new(move |name, payload| {
+            let _ = progress_events.send(crate::events::ServerEvent {
+                name: name.to_string(),
+                payload,
+            });
+        }));
         Arc::new(Self {
             auth_token,
             event_bus,

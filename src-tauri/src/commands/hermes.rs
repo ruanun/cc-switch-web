@@ -1,16 +1,21 @@
 #[cfg(feature = "desktop")]
+use crate::error::AppError;
+#[cfg(feature = "desktop")]
 use std::time::Duration;
 #[cfg(feature = "desktop")]
 use tauri::{AppHandle, State};
-#[cfg(feature = "desktop")]
-use tauri_plugin_opener::OpenerExt;
 
+#[cfg(feature = "desktop")]
+use super::run_db_task;
+#[cfg(feature = "desktop")]
 use crate::hermes_config;
+#[cfg(feature = "desktop")]
 use crate::store::AppState;
 
 /// Error string returned when `open_hermes_web_ui` cannot reach the Hermes
 /// FastAPI server. Kept in sync with the `HERMES_WEB_OFFLINE_ERROR` constant
 /// in `src/hooks/useHermes.ts` so the frontend can branch on it.
+#[cfg(feature = "desktop")]
 const HERMES_WEB_OFFLINE_ERROR: &str = "hermes_web_offline";
 
 // ============================================================================
@@ -23,27 +28,20 @@ const HERMES_WEB_OFFLINE_ERROR: &str = "hermes_web_offline";
 /// configured in config.yaml.
 #[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn import_hermes_providers_from_live(state: State<'_, AppState>) -> Result<usize, String> {
-    crate::services::provider::import_hermes_providers_from_live(state.inner())
-        .map_err(|e| e.to_string())
+pub async fn import_hermes_providers_from_live(
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    run_db_task(&state, |state| {
+        crate::services::provider::import_hermes_providers_from_live(state)
+    })
+    .await
 }
 
 /// Get provider names in the Hermes live config.
 #[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn get_hermes_live_provider_ids() -> Result<Vec<String>, String> {
-    hermes_config::get_providers()
-        .map(|providers| providers.keys().cloned().collect())
-        .map_err(|e| e.to_string())
-}
-
-/// Get a single Hermes provider fragment from live config.
-#[cfg(feature = "desktop")]
-#[tauri::command]
-pub fn get_hermes_live_provider(
-    #[allow(non_snake_case)] providerId: String,
-) -> Result<Option<serde_json::Value>, String> {
-    hermes_config::get_provider(&providerId).map_err(|e| e.to_string())
+pub fn get_hermes_live_provider_ids() -> Result<Vec<String>, AppError> {
+    hermes_config::get_providers().map(|providers| providers.keys().cloned().collect())
 }
 
 // ============================================================================
@@ -54,8 +52,8 @@ pub fn get_hermes_live_provider(
 /// happen implicitly through `apply_switch_defaults` when switching providers.
 #[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn get_hermes_model_config() -> Result<Option<hermes_config::HermesModelConfig>, String> {
-    hermes_config::get_model_config().map_err(|e| e.to_string())
+pub fn get_hermes_model_config() -> Result<Option<hermes_config::HermesModelConfig>, AppError> {
+    hermes_config::get_model_config()
 }
 
 // ============================================================================
@@ -64,20 +62,20 @@ pub fn get_hermes_model_config() -> Result<Option<hermes_config::HermesModelConf
 
 #[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn get_hermes_memory(kind: hermes_config::MemoryKind) -> Result<String, String> {
-    hermes_config::read_memory(kind).map_err(|e| e.to_string())
+pub fn get_hermes_memory(kind: hermes_config::MemoryKind) -> Result<String, AppError> {
+    hermes_config::read_memory(kind)
 }
 
 #[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn set_hermes_memory(kind: hermes_config::MemoryKind, content: String) -> Result<(), String> {
-    hermes_config::write_memory(kind, &content).map_err(|e| e.to_string())
+pub fn set_hermes_memory(kind: hermes_config::MemoryKind, content: String) -> Result<(), AppError> {
+    hermes_config::write_memory(kind, &content)
 }
 
 #[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn get_hermes_memory_limits() -> Result<hermes_config::HermesMemoryLimits, String> {
-    hermes_config::read_memory_limits().map_err(|e| e.to_string())
+pub fn get_hermes_memory_limits() -> Result<hermes_config::HermesMemoryLimits, AppError> {
+    hermes_config::read_memory_limits()
 }
 
 #[cfg(feature = "desktop")]
@@ -85,8 +83,8 @@ pub fn get_hermes_memory_limits() -> Result<hermes_config::HermesMemoryLimits, S
 pub fn set_hermes_memory_enabled(
     kind: hermes_config::MemoryKind,
     enabled: bool,
-) -> Result<hermes_config::HermesWriteOutcome, String> {
-    hermes_config::set_memory_enabled(kind, enabled).map_err(|e| e.to_string())
+) -> Result<hermes_config::HermesWriteOutcome, AppError> {
+    hermes_config::set_memory_enabled(kind, enabled)
 }
 
 // ============================================================================
@@ -136,8 +134,7 @@ pub async fn open_hermes_web_ui(app: AppHandle, path: Option<String>) -> Result<
         _ => format!("{base}/"),
     };
 
-    app.opener()
-        .open_url(&target, None::<String>)
+    crate::host_open::open_url(&app, &target)
         .map_err(|e| format!("failed to open Hermes Web UI: {e}"))
 }
 
@@ -149,7 +146,8 @@ pub async fn open_hermes_web_ui(app: AppHandle, path: Option<String>) -> Result<
 #[tauri::command]
 pub async fn launch_hermes_dashboard() -> Result<(), String> {
     tokio::task::spawn_blocking(|| {
-        crate::commands::misc::launch_terminal_running("hermes dashboard", "hermes_dashboard")
+        let command_line = crate::commands::terminal_launch::hermes_dashboard_command_line()?;
+        crate::commands::terminal_launch::launch_terminal_running(&command_line, "hermes_dashboard")
     })
     .await
     .map_err(|e| format!("launch task join error: {e}"))?

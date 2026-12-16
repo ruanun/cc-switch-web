@@ -2,20 +2,35 @@
 //!
 //! 提供获取、设置和测试全局代理的 Tauri 命令。
 
+#[cfg(feature = "desktop")]
+use super::run_db_task;
+use crate::database::Database;
 use crate::proxy::http_client;
 #[cfg(feature = "desktop")]
 use crate::store::AppState;
 use serde::Serialize;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// 写库和应用代理要按同一顺序完成，避免运行态与数据库记录不一致。
+static PROXY_UPDATE: Mutex<()> = Mutex::new(());
+
+/// Inspect the selected outbound route without persisting or changing it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn diagnose_ip(url: String) -> Result<crate::services::ip_diagnostics::IpReport, String> {
+    crate::services::ip_diagnostics::diagnose(&url).await
+}
 
 /// 获取全局代理 URL
 ///
 /// 返回当前配置的代理 URL，null 表示直连。
 #[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn get_global_proxy_url(state: tauri::State<'_, AppState>) -> Result<Option<String>, String> {
-    let result = state.db.get_global_proxy_url().map_err(|e| e.to_string())?;
+pub async fn get_global_proxy_url(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let result = run_db_task(&state, |state| state.db.get_global_proxy_url()).await?;
     log::debug!(
         "[GlobalProxy] [GP-010] Read from database: {}",
         result
@@ -35,7 +50,10 @@ pub fn get_global_proxy_url(state: tauri::State<'_, AppState>) -> Result<Option<
 /// 这样确保 DB 写失败时不会出现运行态与持久化不一致的问题
 #[cfg(feature = "desktop")]
 #[tauri::command]
-pub fn set_global_proxy_url(state: tauri::State<'_, AppState>, url: String) -> Result<(), String> {
+pub async fn set_global_proxy_url(
+    state: tauri::State<'_, AppState>,
+    url: String,
+) -> Result<(), String> {
     // 调试：显示接收到的 URL 信息（不包含敏感内容）
     let has_auth = url.contains('@') && (url.starts_with("http://") || url.starts_with("socks"));
     log::debug!(
@@ -53,14 +71,18 @@ pub fn set_global_proxy_url(state: tauri::State<'_, AppState>, url: String) -> R
     // 1. 先验证代理配置是否有效（不应用）
     http_client::validate_proxy(url_opt)?;
 
-    // 2. 验证成功后保存到数据库
-    state
-        .db
-        .set_global_proxy_url(url_opt)
-        .map_err(|e| e.to_string())?;
-
-    // 3. DB 写入成功后再应用到运行态
-    http_client::apply_proxy(url_opt)?;
+    let stored = url_opt.map(str::to_owned);
+    run_db_task(&state, move |state| {
+        let _update = PROXY_UPDATE
+            .lock()
+            .map_err(|_| "Failed to lock global proxy update".to_string())?;
+        state
+            .db
+            .set_global_proxy_url(stored.as_deref())
+            .map_err(|e| e.to_string())?;
+        http_client::apply_proxy(stored.as_deref())
+    })
+    .await?;
 
     log::info!(
         "[GlobalProxy] [GP-009] Configuration updated: {}",
@@ -69,6 +91,23 @@ pub fn set_global_proxy_url(state: tauri::State<'_, AppState>, url: String) -> R
             .unwrap_or_else(|| "direct connection".to_string())
     );
 
+    Ok(())
+}
+
+/// 按数据库里的全局代理重建运行态
+///
+/// WebDAV / S3 下载、SQL 导入、备份恢复会整表替换 settings，运行态的代理要跟着新库走：
+/// 新库没配代理就切回直连。新库里的代理无效时同样切回直连（重启后启动流程也是直连），
+/// 错误交给调用方作为导入后的警告。
+pub(crate) fn reload_global_proxy_from_db(db: &Database) -> Result<(), String> {
+    let _update = PROXY_UPDATE
+        .lock()
+        .map_err(|_| "Failed to lock global proxy update".to_string())?;
+    let stored = db.get_global_proxy_url().map_err(|e| e.to_string())?;
+    if let Err(error) = http_client::apply_proxy(stored.as_deref()) {
+        let _ = http_client::apply_proxy(None);
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -88,7 +127,8 @@ pub struct ProxyTestResult {
 ///
 /// 通过指定的代理 URL 发送测试请求，返回连接结果和延迟。
 /// 使用多个测试目标，任一成功即认为代理可用。
-pub async fn test_proxy_url_impl(url: String) -> Result<ProxyTestResult, String> {
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
     if url.trim().is_empty() {
         return Err("Proxy URL is empty".to_string());
     }
@@ -159,18 +199,17 @@ pub async fn test_proxy_url_impl(url: String) -> Result<ProxyTestResult, String>
     })
 }
 
-#[cfg(feature = "desktop")]
-#[tauri::command]
-pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
-    test_proxy_url_impl(url).await
+/// 出站代理状态信息
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpstreamProxyStatus {
+    /// 是否启用代理
+    pub enabled: bool,
+    /// 代理 URL
+    pub proxy_url: Option<String>,
 }
 
-#[cfg(not(feature = "desktop"))]
-pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
-    test_proxy_url_impl(url).await
-}
-
-/// 获取当前出站代理状态
+/// 获取当前出站代理状态（fork 保留：Web RPC `get_upstream_proxy_status` 依赖）
 ///
 /// 返回当前是否启用了出站代理以及代理 URL。
 pub fn get_upstream_proxy_status_impl() -> UpstreamProxyStatus {
@@ -190,16 +229,6 @@ pub fn get_upstream_proxy_status() -> UpstreamProxyStatus {
 #[cfg(not(feature = "desktop"))]
 pub fn get_upstream_proxy_status() -> UpstreamProxyStatus {
     get_upstream_proxy_status_impl()
-}
-
-/// 出站代理状态信息
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpstreamProxyStatus {
-    /// 是否启用代理
-    pub enabled: bool,
-    /// 代理 URL
-    pub proxy_url: Option<String>,
 }
 
 /// 检测到的代理信息
@@ -232,7 +261,8 @@ const PROXY_PORTS: &[(u16, &str, bool)] = &[
 ///
 /// 检测常见端口是否有代理服务在运行。
 /// 使用异步任务避免阻塞 UI 线程。
-pub async fn scan_local_proxies_impl() -> Vec<DetectedProxy> {
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn scan_local_proxies() -> Vec<DetectedProxy> {
     // 使用 spawn_blocking 避免阻塞主线程
     tokio::task::spawn_blocking(|| {
         let mut found = Vec::new();
@@ -268,13 +298,38 @@ pub async fn scan_local_proxies_impl() -> Vec<DetectedProxy> {
     .unwrap_or_default()
 }
 
-#[cfg(feature = "desktop")]
-#[tauri::command]
-pub async fn scan_local_proxies() -> Vec<DetectedProxy> {
-    scan_local_proxies_impl().await
-}
+#[cfg(test)]
+mod tests {
+    use super::reload_global_proxy_from_db;
+    use crate::database::Database;
+    use crate::proxy::http_client::{apply_proxy, get_current_proxy_url, lock_proxy_env};
 
-#[cfg(not(feature = "desktop"))]
-pub async fn scan_local_proxies() -> Vec<DetectedProxy> {
-    scan_local_proxies_impl().await
+    #[test]
+    #[serial_test::serial]
+    fn reload_follows_the_database_proxy_including_clearing_it() {
+        let _lock = lock_proxy_env();
+        let previous = get_current_proxy_url();
+        let db = Database::memory().expect("memory db");
+
+        apply_proxy(None).expect("start direct");
+        db.set_global_proxy_url(Some("http://127.0.0.1:7890"))
+            .expect("store proxy");
+        reload_global_proxy_from_db(&db).expect("reload proxy");
+        assert_eq!(
+            get_current_proxy_url().as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+
+        db.set_global_proxy_url(None).expect("clear proxy");
+        reload_global_proxy_from_db(&db).expect("reload direct");
+        assert_eq!(get_current_proxy_url(), None);
+
+        apply_proxy(Some("http://127.0.0.1:7890")).expect("apply old proxy");
+        db.set_global_proxy_url(Some("://bad-proxy"))
+            .expect("store invalid proxy");
+        assert!(reload_global_proxy_from_db(&db).is_err());
+        assert_eq!(get_current_proxy_url(), None);
+
+        apply_proxy(previous.as_deref()).expect("restore proxy");
+    }
 }

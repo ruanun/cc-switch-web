@@ -33,25 +33,56 @@ pub use cc_switch::{
     CopilotAuthStatus, CopilotModel, CopilotUsageResponse, CredentialStatus, DailyStats,
     DataSourceSummary, DeleteSessionOutcome, DeleteSessionRequest, DiscoverableSkill, FetchedModel,
     GitHubAccount, GitHubDeviceCodeResponse, HealthStatus, HermesMemoryLimits, HermesModelConfig,
-    HermesWriteOutcome, ImportSkillSelection, LogConfig, LogFilters, McpServer as CoreMcpServer,
-    MemoryKind, ModelPricingInfo as CoreModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncState,
-    ModelStats, OmoLocalFileData, OpenClawAgentsDefaults, OpenClawDefaultModel,
-    OpenClawEnvConfig, OpenClawModelCatalogEntry, OpenClawToolsConfig, OptimizerConfig,
-    PaginatedLogs, PiCurrentState, PiPromptFileKind, PiPromptFileSnapshot, PiPromptTemplate,
-    PiSessionDiscovery, Provider as CoreProvider, ProviderLimitStatus, ProviderStats,
-    RectifierConfig, RequestLogDetail, SessionSyncResult, SkillBackupEntry, SkillMigrationResult,
-    SkillRepo, SkillStorageLocation, SkillUpdateInfo, SkillsMigrationPayload,
-    SkillsShSearchResult, StreamCheckConfig, StreamCheckResult, StreamCheckService,
-    SubscriptionQuota, UniversalProvider, UsageResult, UsageScript, UsageSummary,
-    UsageSummaryByApp, WebDavSyncSettings, WslShellPreferenceInput, WEB_COMPAT_TAURI_COMMANDS,
+    HermesWriteOutcome, ImportSkillSelection, InstallMethod, LogConfig, LogFilters,
+    McpServer as CoreMcpServer, MemoryKind, ModelPricingInfo as CoreModelPricingInfo,
+    ModelsDevSyncConfig, ModelsDevSyncState, ModelStats, OmoLocalFileData, OpenClawAgentsDefaults,
+    OpenClawDefaultModel, OpenClawEnvConfig, OpenClawModelCatalogEntry, OpenClawToolsConfig,
+    OptimizerConfig, PaginatedLogs, PiCurrentState, PiPromptFileKind, PiPromptFileSnapshot,
+    PiPromptTemplate, PiSessionDiscovery, Provider as CoreProvider, ProviderLimitStatus,
+    ProviderStats, RectifierConfig, RequestLogDetail, SessionSyncResult, SkillBackupEntry,
+    SkillMigrationResult, SkillRepo, SkillStorageLocation, SkillUpdateInfo,
+    SkillsMigrationPayload, SkillsShSearchResult, StreamCheckConfig, StreamCheckResult,
+    StreamCheckService, SubscriptionQuota, UniversalProvider, UsageResult, UsageScript,
+    UsageSummary, UsageSummaryByApp, WebDavSyncSettings, WslShellPreferenceInput,
+    WEB_COMPAT_TAURI_COMMANDS,
 };
 pub use cc_switch::run_periodic_session_usage_sync;
+/// 模式控制器（路由 / Stack / 直连）由桌面命令层使用；Web 服务器复用同一实现。
+pub use cc_switch::mode;
+/// Claude Code 官方订阅账号管理器（授权中心加号 / 登录流程），headless 由 CoreContext 持有。
+pub use cc_switch::ClaudeAccountManager;
 
 const AUTH_PROVIDER_GITHUB_COPILOT: &str = "github_copilot";
 const AUTH_PROVIDER_CODEX_OAUTH: &str = "codex_oauth";
+/// Claude Code 官方订阅账号：登录进程由 ClaudeAccountManager 管，Web 远程场景靠粘贴授权码完成
+const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
 
 pub fn set_s3_auto_sync_status_callback(callback: S3AutoSyncStatusCallback) {
     cc_switch::set_s3_auto_sync_status_callback(callback);
+}
+
+// ========================
+// Web 事件发布（进度类命令的降级通道）
+// ========================
+//
+// 桌面端靠 `AppHandle.emit` / `tauri::ipc::Channel` 推中间进度；headless（Web runtime）
+// 没有 tauri 句柄，由 Web 服务器在启动时注册一个发布器（见 crates/server state.rs），
+// 进度回调统一经这里转发到服务器的 ws 事件通道（ServerEvent → `event` 通知）。
+
+type WebEventPublisher = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
+static WEB_EVENT_PUBLISHER: std::sync::OnceLock<WebEventPublisher> = std::sync::OnceLock::new();
+
+/// 注册 Web 事件发布器（服务器启动时调用一次；重复注册以第一次为准）
+pub fn set_web_event_publisher(publisher: WebEventPublisher) {
+    let _ = WEB_EVENT_PUBLISHER.set(publisher);
+}
+
+/// 发布一个具名事件；未注册发布器（如单测环境）时静默丢弃
+pub fn publish_web_event(name: &str, payload: serde_json::Value) {
+    if let Some(publish) = WEB_EVENT_PUBLISHER.get() {
+        publish(name, payload);
+    }
 }
 
 /// 核心上下文
@@ -63,6 +94,7 @@ pub struct CoreContext {
     skill_service: Option<Arc<SkillService>>,
     copilot_auth_manager: Arc<RwLock<CopilotAuthManager>>,
     codex_oauth_manager: Arc<RwLock<CodexOAuthManager>>,
+    claude_account_manager: Arc<ClaudeAccountManager>,
 }
 
 impl CoreContext {
@@ -85,7 +117,10 @@ impl CoreContext {
             copilot_auth_manager: Arc::new(RwLock::new(CopilotAuthManager::new(
                 app_config_dir.clone(),
             ))),
-            codex_oauth_manager: Arc::new(RwLock::new(CodexOAuthManager::new(app_config_dir))),
+            codex_oauth_manager: Arc::new(RwLock::new(CodexOAuthManager::new(
+                app_config_dir.clone(),
+            ))),
+            claude_account_manager: Arc::new(ClaudeAccountManager::new(app_config_dir)),
         })
     }
 
@@ -104,13 +139,21 @@ impl CoreContext {
             copilot_auth_manager: Arc::new(RwLock::new(CopilotAuthManager::new(
                 app_config_dir.clone(),
             ))),
-            codex_oauth_manager: Arc::new(RwLock::new(CodexOAuthManager::new(app_config_dir))),
+            codex_oauth_manager: Arc::new(RwLock::new(CodexOAuthManager::new(
+                app_config_dir.clone(),
+            ))),
+            claude_account_manager: Arc::new(ClaudeAccountManager::new(app_config_dir)),
         }
     }
 
     /// 获取 SkillService（如果初始化成功）
     pub fn skill_service(&self) -> Option<&Arc<SkillService>> {
         self.skill_service.as_ref()
+    }
+
+    /// Claude Code 官方订阅账号管理器（登录流程 / 账号表）
+    pub fn claude_account_manager(&self) -> &Arc<ClaudeAccountManager> {
+        &self.claude_account_manager
     }
 
     pub fn app_config_dir(&self) -> PathBuf {
@@ -143,7 +186,8 @@ pub struct ManagedAuthStatus {
     pub authenticated: bool,
     pub default_account_id: Option<String>,
     pub migration_error: Option<String>,
-    pub accounts: Vec<ManagedAuthAccount>,
+    /// 每个账号一行 JSON：字段集随 provider 不同（xAI/WorkBuddy/Claude 各有专属字段）
+    pub accounts: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -154,6 +198,9 @@ pub struct ManagedAuthDeviceCodeResponse {
     pub verification_uri: String,
     pub expires_in: u64,
     pub interval: u64,
+    /// 后端（CLI 进程）已经打开了登录页；前端不要再开一次（Claude 官方账号用）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_opened: Option<bool>,
 }
 
 fn map_account(
@@ -183,6 +230,7 @@ fn map_device_code_response(
         verification_uri: response.verification_uri,
         expires_in: response.expires_in,
         interval: response.interval,
+        browser_opened: None,
     }
 }
 
@@ -258,7 +306,10 @@ pub fn get_effective_current_provider(ctx: &CoreContext, app: &str) -> Result<St
 }
 
 pub fn get_proxy_flags(ctx: &CoreContext, app: &str) -> (bool, bool) {
-    ctx.app_state().db.get_proxy_flags_sync(app)
+    match AppType::from_str(app) {
+        Ok(app_type) => ctx.app_state().db.get_proxy_flags_sync(&app_type),
+        Err(_) => (false, false),
+    }
 }
 
 /// 添加供应商
@@ -364,7 +415,8 @@ pub async fn fetch_models_for_config(
     is_full_url: bool,
     models_url: Option<&str>,
 ) -> Result<Vec<FetchedModel>, String> {
-    cc_switch::fetch_models(base_url, api_key, is_full_url, models_url, None, None, None).await
+    cc_switch::fetch_models(base_url, api_key, is_full_url, models_url, None, None, None, false)
+        .await
 }
 
 pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, String> {
@@ -385,6 +437,9 @@ pub async fn get_codex_oauth_quota(account_id: Option<&str>) -> Result<Subscript
             success: false,
             tiers: vec![],
             extra_usage: None,
+            reset_credits: None,
+            credits_balance: None,
+            plan_name: None,
             error: None,
             queried_at: None,
         });
@@ -401,6 +456,9 @@ pub async fn get_codex_oauth_quota(account_id: Option<&str>) -> Result<Subscript
                 success: false,
                 tiers: vec![],
                 extra_usage: None,
+                reset_credits: None,
+                credits_balance: None,
+                plan_name: None,
                 error: Some(message),
                 queried_at: Some(Utc::now().timestamp_millis()),
             });
@@ -477,12 +535,12 @@ pub fn import_claude_desktop_providers_from_claude(ctx: &CoreContext) -> Result<
     let claude_providers = ctx
         .app_state()
         .db
-        .get_all_providers(AppType::Claude.as_str())
+        .get_all_providers(&AppType::Claude)
         .map_err(|e| e.to_string())?;
     let existing_ids = ctx
         .app_state()
         .db
-        .get_provider_ids(AppType::ClaudeDesktop.as_str())
+        .get_provider_ids(&AppType::ClaudeDesktop)
         .map_err(|e| e.to_string())?;
 
     let mut imported = 0usize;
@@ -518,7 +576,7 @@ pub fn import_claude_desktop_providers_from_claude(ctx: &CoreContext) -> Result<
 
         ctx.app_state()
             .db
-            .save_provider(AppType::ClaudeDesktop.as_str(), &desktop_provider)
+            .save_provider(&AppType::ClaudeDesktop, &desktop_provider)
             .map_err(|e| e.to_string())?;
         imported += 1;
     }
@@ -584,7 +642,28 @@ pub async fn auth_start_login(
     ctx: &CoreContext,
     auth_provider: &str,
     github_domain: Option<&str>,
+    login_method: Option<&str>,
 ) -> Result<ManagedAuthDeviceCodeResponse, String> {
+    // Claude 官方账号：在新账号目录里跑 `claude auth login`；远程浏览器回不到本机时，
+    // 前端把授权后的地址 / 代码经 claude_account_submit_paste 交给正在等待的进程。
+    if auth_provider == AUTH_PROVIDER_CLAUDE_OFFICIAL {
+        // 与桌面一致：`copy_link` 表示前端要自己拿链接，不让 Claude Code 开浏览器
+        let open_browser = login_method != Some("copy_link");
+        let start = ctx
+            .claude_account_manager()
+            .start_login(open_browser)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(ManagedAuthDeviceCodeResponse {
+            provider: AUTH_PROVIDER_CLAUDE_OFFICIAL.to_string(),
+            device_code: start.flow_id,
+            user_code: String::new(),
+            verification_uri: start.auth_url,
+            expires_in: start.expires_in,
+            interval: 1,
+            browser_opened: Some(start.browser_opened),
+        });
+    }
     let auth_provider = ensure_auth_provider(auth_provider)?;
     match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => {
@@ -612,7 +691,21 @@ pub async fn auth_poll_for_account(
     auth_provider: &str,
     device_code: &str,
     github_domain: Option<&str>,
-) -> Result<Option<ManagedAuthAccount>, String> {
+) -> Result<Option<serde_json::Value>, String> {
+    // Claude 官方账号：轮询 `claude auth login` 进程；收录成功后与桌面一致地重写官方卡 live
+    if auth_provider == AUTH_PROVIDER_CLAUDE_OFFICIAL {
+        let manager = ctx.claude_account_manager();
+        let account = manager.poll_login(device_code).await.map_err(|e| e.to_string())?;
+        if account.is_some() {
+            // 同一账号重新登录会换掉目录：正在用它的官方卡要把新目录写进 live
+            cc_switch::refresh_claude_official_live_after_account_change(
+                ctx.app_state(),
+                manager,
+            )
+            .await?;
+        }
+        return Ok(account.map(claude_account_to_value));
+    }
     let auth_provider = ensure_auth_provider(auth_provider)?;
     match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => {
@@ -624,8 +717,13 @@ pub async fn auth_poll_for_account(
                 Ok(account) => {
                     let default_account_id = auth_manager.get_status().await.default_account_id;
                     Ok(account.map(|account| {
-                        map_account(auth_provider, account, default_account_id.as_deref())
-                    }))
+                        serde_json::to_value(map_account(
+                            auth_provider,
+                            account,
+                            default_account_id.as_deref(),
+                        ))
+                        .map_err(|e| e.to_string())
+                    }).transpose()?)
                 }
                 Err(cc_switch::CopilotAuthError::AuthorizationPending) => Ok(None),
                 Err(e) => Err(e.to_string()),
@@ -643,8 +741,13 @@ pub async fn auth_poll_for_account(
                 Ok(account) => {
                     let default_account_id = auth_manager.get_status().await.default_account_id;
                     Ok(account.map(|account| {
-                        map_account(auth_provider, account, default_account_id.as_deref())
-                    }))
+                        serde_json::to_value(map_account(
+                            auth_provider,
+                            account,
+                            default_account_id.as_deref(),
+                        ))
+                        .map_err(|e| e.to_string())
+                    }).transpose()?)
                 }
                 Err(cc_switch::CodexOAuthError::AuthorizationPending) => Ok(None),
                 Err(e) => Err(e.to_string()),
@@ -654,40 +757,88 @@ pub async fn auth_poll_for_account(
     }
 }
 
+/// Claude 官方账号 → 授权中心账号 JSON（字段与桌面 `map_claude_account` 的序列化形状一致）
+fn claude_account_to_value(account: cc_switch::ClaudeAccount) -> serde_json::Value {
+    let mut value = serde_json::json!({
+        "id": account.id,
+        "provider": AUTH_PROVIDER_CLAUDE_OFFICIAL,
+        "login": account.label(),
+        "avatar_url": serde_json::Value::Null,
+        "authenticated_at": account.authenticated_at,
+        "is_default": false,
+        "github_domain": "claude.ai",
+        "reauth_required": false,
+        "requires_reauth": account.requires_reauth,
+    });
+    let object = value.as_object_mut().expect("json! produces an object");
+    if let Some(expires_at) = account.login_expires_at {
+        object.insert("login_expires_at".into(), serde_json::json!(expires_at));
+    }
+    if let Some(plan) = account.plan {
+        object.insert("plan".into(), serde_json::json!(plan));
+    }
+    if let Some(tier) = account.rate_limit_tier {
+        object.insert("rate_limit_tier".into(), serde_json::json!(tier));
+    }
+    value
+}
+
 pub async fn auth_list_accounts(
     ctx: &CoreContext,
     auth_provider: &str,
-) -> Result<Vec<ManagedAuthAccount>, String> {
+) -> Result<Vec<serde_json::Value>, String> {
+    // Claude 官方账号：账号表在 ClaudeAccountManager 里
+    if auth_provider == AUTH_PROVIDER_CLAUDE_OFFICIAL {
+        let accounts = ctx.claude_account_manager().list().await;
+        return Ok(accounts.into_iter().map(claude_account_to_value).collect());
+    }
     let auth_provider = ensure_auth_provider(auth_provider)?;
-    match auth_provider {
+    let mapped: Vec<ManagedAuthAccount> = match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => {
             let auth_manager = ctx.copilot_auth_manager.read().await;
             let status = auth_manager.get_status().await;
             let default_account_id = status.default_account_id.clone();
-            Ok(status
+            status
                 .accounts
                 .into_iter()
                 .map(|account| map_account(auth_provider, account, default_account_id.as_deref()))
-                .collect())
+                .collect()
         }
         AUTH_PROVIDER_CODEX_OAUTH => {
             let auth_manager = ctx.codex_oauth_manager.read().await;
             let status = auth_manager.get_status().await;
             let default_account_id = status.default_account_id.clone();
-            Ok(status
+            status
                 .accounts
                 .into_iter()
                 .map(|account| map_account(auth_provider, account, default_account_id.as_deref()))
-                .collect())
+                .collect()
         }
         _ => unreachable!(),
-    }
+    };
+    Ok(mapped
+        .into_iter()
+        .map(|account| {
+            serde_json::to_value(account).map_err(|e| e.to_string())
+        })
+        .collect::<Result<Vec<_>, String>>()?)
 }
 
 pub async fn auth_get_status(
     ctx: &CoreContext,
     auth_provider: &str,
 ) -> Result<ManagedAuthStatus, String> {
+    // Claude 官方账号：账号表在 ClaudeAccountManager 里；「默认账号」概念是默认登录的槽位
+    if auth_provider == AUTH_PROVIDER_CLAUDE_OFFICIAL {
+        let accounts = ctx.claude_account_manager().list().await;
+        return Ok(ManagedAuthStatus {
+            provider: AUTH_PROVIDER_CLAUDE_OFFICIAL.to_string(),
+            authenticated: !accounts.is_empty(),
+            default_account_id: None,
+            migration_error: None,
+            accounts: accounts.into_iter().map(claude_account_to_value).collect(),
+        });
+    }
     let auth_provider = ensure_auth_provider(auth_provider)?;
     match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => {
@@ -703,9 +854,14 @@ pub async fn auth_get_status(
                     .accounts
                     .into_iter()
                     .map(|account| {
-                        map_account(auth_provider, account, default_account_id.as_deref())
+                        serde_json::to_value(map_account(
+                            auth_provider,
+                            account,
+                            default_account_id.as_deref(),
+                        ))
+                        .map_err(|e| e.to_string())
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>, String>>()?,
             })
         }
         AUTH_PROVIDER_CODEX_OAUTH => {
@@ -721,12 +877,40 @@ pub async fn auth_get_status(
                     .accounts
                     .into_iter()
                     .map(|account| {
-                        map_account(auth_provider, account, default_account_id.as_deref())
+                        serde_json::to_value(map_account(
+                            auth_provider,
+                            account,
+                            default_account_id.as_deref(),
+                        ))
+                        .map_err(|e| e.to_string())
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>, String>>()?,
             })
         }
         _ => unreachable!(),
+    }
+}
+
+/// `auth_cancel_login` headless 版：Web 侧只承载 codex_oauth 与 claude_official
+/// 两种登录（agy/codebuddy 的终端登录是桌面专属）。与桌面一致：取消前竞态提交的
+/// 账号已在 poll 内收录完成，这里只报告取消结果。
+pub async fn auth_cancel_login(
+    ctx: &CoreContext,
+    auth_provider: &str,
+    device_code: &str,
+) -> Result<bool, String> {
+    match auth_provider {
+        AUTH_PROVIDER_CODEX_OAUTH => {
+            let auth_manager = ctx.codex_oauth_manager.read().await;
+            Ok(auth_manager.cancel_device_flow(device_code).await)
+        }
+        // 放弃登录：开始时为了让 CLI 进登录界面写的登出标记也删掉，原来的登录回来
+        AUTH_PROVIDER_CLAUDE_OFFICIAL => {
+            Ok(ctx.claude_account_manager().cancel_login(device_code).await)
+        }
+        other => Err(format!(
+            "Login cancellation is only supported for Codex OAuth and Claude official (got: {other})"
+        )),
     }
 }
 
@@ -870,7 +1054,8 @@ pub async fn copilot_get_auth_status(ctx: &CoreContext) -> Result<CopilotAuthSta
 
 pub async fn copilot_is_authenticated(ctx: &CoreContext) -> Result<bool, String> {
     let auth_manager = ctx.copilot_auth_manager.read().await;
-    Ok(auth_manager.is_authenticated().await)
+    // v4 移除了 is_authenticated()：改为取状态里的 authenticated（有任意账号即为 true）
+    Ok(auth_manager.get_status().await.authenticated)
 }
 
 pub async fn copilot_logout(ctx: &CoreContext) -> Result<(), String> {
@@ -1039,15 +1224,16 @@ pub fn remove_custom_endpoint(
 }
 
 /// 更新端点最后使用时间
+///
+/// v4 上游移除了端点 last_used 追踪（provider_endpoints 不再记录），Web RPC 保留
+/// 命令兼容但不再落库。
 pub fn update_endpoint_last_used(
-    ctx: &CoreContext,
-    app: &str,
-    provider_id: &str,
-    url: String,
+    _ctx: &CoreContext,
+    _app: &str,
+    _provider_id: &str,
+    _url: String,
 ) -> Result<(), String> {
-    let app_type = AppType::from_str(app).map_err(|e| e.to_string())?;
-    ProviderService::update_endpoint_last_used(ctx.app_state(), app_type, provider_id, url)
-        .map_err(|e| e.to_string())
+    Ok(())
 }
 
 pub async fn stream_check_provider(
@@ -1056,33 +1242,55 @@ pub async fn stream_check_provider(
     provider_id: &str,
 ) -> Result<StreamCheckResult, String> {
     let app_type = AppType::from_str(app_type).map_err(|e| e.to_string())?;
-    let config = ctx
-        .app_state()
-        .db
-        .get_stream_check_config()
-        .map_err(|e| e.to_string())?;
-
     let providers = ctx
         .app_state()
         .db
-        .get_all_providers(app_type.as_str())
+        .get_all_providers(&app_type)
         .map_err(|e| e.to_string())?;
     let provider = providers
         .get(provider_id)
         .ok_or_else(|| format!("供应商 {provider_id} 不存在"))?;
 
-    let result = StreamCheckService::check_with_retry(&app_type, provider, &config, None)
+    // v4 的检查参数固定为默认值（不对用户开放）；Copilot 端点动态解析，与桌面命令一致。
+    let config = StreamCheckConfig::default();
+    let base_url_override = resolve_copilot_base_url_override(ctx, provider).await;
+
+    StreamCheckService::check_with_retry(&app_type, provider, &config, base_url_override)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
 
-    let _ = ctx.app_state().db.save_stream_check_log(
-        provider_id,
-        &provider.name,
-        app_type.as_str(),
-        &result,
-    );
+/// Copilot 供应商的 base_url 需要从 OAuth 管理器动态解析（按账号或默认端点），
+/// 与桌面 `commands::stream_check::resolve_copilot_base_url_override` 语义一致；
+/// 其余供应商传 `None`，由服务层从 settings_config 提取。
+async fn resolve_copilot_base_url_override(
+    ctx: &CoreContext,
+    provider: &Provider,
+) -> Option<String> {
+    if !provider.is_github_copilot() {
+        return None;
+    }
+    let is_full_url = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.is_full_url)
+        .unwrap_or(false);
+    if is_full_url {
+        return None;
+    }
 
-    Ok(result)
+    let auth_manager = ctx.copilot_auth_manager.read().await;
+    let account_id = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.managed_account_id_for(AUTH_PROVIDER_GITHUB_COPILOT));
+
+    let endpoint = match account_id.as_deref() {
+        Some(id) => auth_manager.get_api_endpoint(id).await,
+        None => auth_manager.get_default_api_endpoint().await,
+    };
+
+    Some(endpoint)
 }
 
 pub async fn stream_check_all_providers(
@@ -1091,23 +1299,19 @@ pub async fn stream_check_all_providers(
     proxy_targets_only: bool,
 ) -> Result<Vec<(String, StreamCheckResult)>, String> {
     let app_type = AppType::from_str(app_type).map_err(|e| e.to_string())?;
-    let config = ctx
-        .app_state()
-        .db
-        .get_stream_check_config()
-        .map_err(|e| e.to_string())?;
+    let config = StreamCheckConfig::default();
     let providers = ctx
         .app_state()
         .db
-        .get_all_providers(app_type.as_str())
+        .get_all_providers(&app_type)
         .map_err(|e| e.to_string())?;
 
     let allowed_ids = if proxy_targets_only {
         let mut ids = std::collections::HashSet::new();
-        if let Ok(Some(current_id)) = ctx.app_state().db.get_current_provider(app_type.as_str()) {
+        if let Ok(Some(current_id)) = ctx.app_state().db.get_current_provider(&app_type) {
             ids.insert(current_id);
         }
-        if let Ok(queue) = ctx.app_state().db.get_failover_queue(app_type.as_str()) {
+        if let Ok(queue) = ctx.app_state().db.get_failover_queue(&app_type) {
             for item in queue {
                 ids.insert(item.provider_id);
             }
@@ -1125,7 +1329,8 @@ pub async fn stream_check_all_providers(
             }
         }
 
-        let result = StreamCheckService::check_with_retry(&app_type, &provider, &config, None)
+        let base_url_override = resolve_copilot_base_url_override(ctx, &provider).await;
+        let result = StreamCheckService::check_with_retry(&app_type, &provider, &config, base_url_override)
             .await
             .unwrap_or_else(|e| StreamCheckResult {
                 status: HealthStatus::Failed,
@@ -1133,18 +1338,10 @@ pub async fn stream_check_all_providers(
                 message: e.to_string(),
                 response_time_ms: None,
                 http_status: None,
-                model_used: String::new(),
                 tested_at: Utc::now().timestamp(),
                 retry_count: 0,
-                error_category: None,
+                error_kind: None,
             });
-
-        let _ = ctx.app_state().db.save_stream_check_log(
-            &id,
-            &provider.name,
-            app_type.as_str(),
-            &result,
-        );
 
         results.push((id, result));
     }
@@ -1152,21 +1349,15 @@ pub async fn stream_check_all_providers(
     Ok(results)
 }
 
-pub fn get_stream_check_config(ctx: &CoreContext) -> Result<StreamCheckConfig, String> {
-    ctx.app_state()
-        .db
-        .get_stream_check_config()
-        .map_err(|e| e.to_string())
+/// v4 移除了连通性检查的持久化配置（参数固定默认值）；Web RPC 保留命令兼容，
+/// 读取始终返回默认配置。
+pub fn get_stream_check_config(_ctx: &CoreContext) -> Result<StreamCheckConfig, String> {
+    Ok(StreamCheckConfig::default())
 }
 
-pub fn save_stream_check_config(
-    ctx: &CoreContext,
-    config: StreamCheckConfig,
-) -> Result<(), String> {
-    ctx.app_state()
-        .db
-        .save_stream_check_config(&config)
-        .map_err(|e| e.to_string())
+/// v4 移除了连通性检查的持久化配置；Web RPC 保留命令兼容，保存为无操作。
+pub fn save_stream_check_config(_ctx: &CoreContext) -> Result<(), String> {
+    Ok(())
 }
 
 pub fn get_usage_summary(
@@ -1350,10 +1541,12 @@ pub fn get_pi_current_state(ctx: &CoreContext) -> Result<PiCurrentState, String>
 
 pub fn update_pi_provider_usage_script(
     ctx: &CoreContext,
+    app: &str,
     id: &str,
     usage_script: UsageScript,
 ) -> Result<bool, String> {
-    cc_switch::ProviderService::update_pi_usage_script(ctx.app_state(), id, usage_script)
+    let app_type = AppType::from_str(app).map_err(|e| e.to_string())?;
+    cc_switch::ProviderService::update_pi_usage_script(ctx.app_state(), app_type, id, usage_script)
         .map_err(|e| e.to_string())
 }
 
@@ -1586,14 +1779,12 @@ pub async fn apply_profile(
     let scope = ProfileScope::parse(scope).map_err(|e| e.to_string())?;
     let id = id.to_string();
     let state = AppState::new(ctx.app_state().db.clone());
-    let (warnings, should_stop_proxy) = tokio::task::spawn_blocking(move || {
+    // v4 的 apply 只返回 warnings 列表（不再附带 should_stop_proxy）
+    let warnings = tokio::task::spawn_blocking(move || {
         ProfileService::apply(&state, &id, scope).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
-    if should_stop_proxy {
-        ctx.app_state().proxy_service.stop().await?;
-    }
     Ok((warnings, scope))
 }
 
@@ -1621,11 +1812,16 @@ pub async fn s3_test_connection(
     Ok(serde_json::json!({ "success": true, "message": "S3 connection ok" }))
 }
 
-pub async fn s3_sync_upload(ctx: &CoreContext) -> Result<serde_json::Value, String> {
+pub async fn s3_sync_upload(
+    ctx: &CoreContext,
+    allow_plaintext_overwrite: Option<bool>,
+) -> Result<serde_json::Value, String> {
     let mut settings = required_s3_settings()?;
+    // 与桌面命令一致：参数缺省时不允许明文覆盖远端
     let result = cc_switch::s3_run_with_sync_lock(cc_switch::s3_upload(
         ctx.app_state().db.as_ref(),
         &mut settings,
+        allow_plaintext_overwrite.unwrap_or(false),
     ))
     .await;
     match result {
@@ -1824,9 +2020,9 @@ pub fn get_config_status(app: &str) -> Result<ConfigStatus, String> {
             }
         }
         AppType::OpenCode => {
-            let config_path = cc_switch::get_opencode_config_path();
+            let config_path = cc_switch::get_opencode_config_path().map_err(|e| e.to_string())?;
             ConfigStatus {
-                exists: config_path.exists(),
+                exists: config_path.try_exists().map_err(|e| e.to_string())?,
                 path: cc_switch::get_opencode_dir().to_string_lossy().to_string(),
             }
         }
@@ -1852,6 +2048,24 @@ pub fn get_config_status(app: &str) -> Result<ConfigStatus, String> {
                     .map_err(|e| e.to_string())?
                     .to_string_lossy()
                     .to_string(),
+            }
+        }
+        AppType::Mcode
+        | AppType::Kimi
+        | AppType::Dsh
+        | AppType::Agy
+        | AppType::Omp
+        | AppType::Copilot
+        | AppType::WorkBuddy
+        | AppType::Codebuddy
+        | AppType::ZCode
+        | AppType::Qoder => {
+            // v4 新增应用：Web 侧按各应用的配置目录给出状态（存在性以目录为准，
+            // 与桌面版逐文件检测略有差异）。
+            let dir = cc_switch::app_config_dir(app_type.as_str())?;
+            ConfigStatus {
+                exists: dir.exists(),
+                path: dir.to_string_lossy().to_string(),
             }
         }
         AppType::ClaudeDesktop | AppType::Hermes => ConfigStatus {
@@ -1887,21 +2101,11 @@ pub fn is_portable_mode() -> Result<bool, String> {
 }
 
 /// 获取配置目录路径
+///
+/// v4 新增了 10 个应用，桌面端 `commands::config::app_config_dir` 是唯一的
+/// 全量映射表，这里直接复用它（含 Codex/Agy/Qoder/WorkBuddy 等）。
 pub fn get_config_dir(app: &str) -> Result<String, String> {
-    let app_type = AppType::from_str(app).map_err(|e| e.to_string())?;
-    let dir = match app_type {
-        AppType::Claude => cc_switch::get_claude_config_dir(),
-        AppType::Codex => cc_switch::get_codex_config_dir(),
-        AppType::Gemini => cc_switch::get_gemini_dir(),
-        AppType::OpenCode => cc_switch::get_opencode_dir(),
-        AppType::OpenClaw => cc_switch::get_openclaw_dir(),
-        AppType::GrokBuild => cc_switch::get_grok_config_dir(),
-        AppType::Pi => cc_switch::get_pi_agent_dir().map_err(|e| e.to_string())?,
-        AppType::ClaudeDesktop | AppType::Hermes => {
-            return Err(format!("配置目录不适用于 {app}"));
-        }
-    };
-    Ok(dir.to_string_lossy().to_string())
+    cc_switch::app_config_dir(app).map(|dir| dir.to_string_lossy().to_string())
 }
 
 /// 打开配置文件夹 (stub - not applicable for web server)
@@ -2167,12 +2371,20 @@ pub async fn webdav_test_connection(
 }
 
 /// 上传 WebDAV 同步快照
-pub async fn webdav_sync_upload(ctx: &CoreContext) -> Result<serde_json::Value, String> {
+pub async fn webdav_sync_upload(
+    ctx: &CoreContext,
+    allow_plaintext_overwrite: Option<bool>,
+) -> Result<serde_json::Value, String> {
     let db = ctx.app_state().db.clone();
     let mut settings = require_enabled_webdav_settings()?;
 
-    let result =
-        cc_switch::webdav_run_with_sync_lock(cc_switch::webdav_upload(&db, &mut settings)).await;
+    // 与桌面命令一致：参数缺省时不允许明文覆盖远端
+    let result = cc_switch::webdav_run_with_sync_lock(cc_switch::webdav_upload(
+        &db,
+        &mut settings,
+        allow_plaintext_overwrite.unwrap_or(false),
+    ))
+    .await;
     match result {
         Ok(value) => Ok(value),
         Err(err) => {
@@ -2252,7 +2464,10 @@ pub fn get_universal_provider(
     ctx: &CoreContext,
     id: &str,
 ) -> Result<Option<UniversalProvider>, String> {
-    ProviderService::get_universal(ctx.app_state(), id).map_err(|e| e.to_string())
+    ctx.app_state()
+        .db
+        .get_universal_provider(id)
+        .map_err(|e| e.to_string())
 }
 
 /// 新增或更新统一供应商
@@ -2588,6 +2803,9 @@ fn parse_skill_app_type(app: &str) -> Result<AppType, String> {
 // ========================
 
 /// 获取所有技能（返回 JSON 值，避免直接依赖内部 Skill 类型）
+///
+/// v4 移除了 `list_skills`（发现+安装的合并视图），旧 RPC 退化为「可发现的
+/// 技能」；前端 v4 已改用 `get_installed_skills` / `discover_available_skills`。
 pub async fn get_skills(ctx: &CoreContext) -> Result<serde_json::Value, String> {
     let service = ctx
         .skill_service()
@@ -2600,7 +2818,7 @@ pub async fn get_skills(ctx: &CoreContext) -> Result<serde_json::Value, String> 
         .map_err(|e| e.to_string())?;
 
     let skills = service
-        .list_skills(repos, &ctx.app_state().db)
+        .discover_available(repos)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -2861,8 +3079,15 @@ pub async fn run_tool_lifecycle_action(
     cc_switch::run_tool_lifecycle_action(tools, action, wsl_shell_by_tool).await
 }
 
-pub async fn probe_tool_installations(tools: Vec<String>) -> Result<serde_json::Value, String> {
-    let report = cc_switch::probe_tool_installations(tools).await?;
+pub async fn probe_tool_installations(
+    tools: Vec<String>,
+    native_only: Option<bool>,
+    install_method: Option<InstallMethod>,
+    include_latest: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let report =
+        cc_switch::probe_tool_installations(tools, native_only, install_method, include_latest)
+            .await?;
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
@@ -2967,14 +3192,14 @@ pub fn remove_provider_from_live_config(
         .map_err(|e| e.to_string())
 }
 
-/// 从各应用导入 MCP
-pub fn import_mcp_from_apps(ctx: &CoreContext) -> Result<usize, String> {
-    let mut total = 0;
-    total += cc_switch::McpService::import_from_claude(ctx.app_state()).unwrap_or(0);
-    total += cc_switch::McpService::import_from_codex(ctx.app_state()).unwrap_or(0);
-    total += cc_switch::McpService::import_from_gemini(ctx.app_state()).unwrap_or(0);
-    total += cc_switch::McpService::import_from_opencode(ctx.app_state()).unwrap_or(0);
-    Ok(total)
+/// 从各应用导入 MCP（v4：按受管应用批量导入，可选按 id 过滤，与桌面命令一致）
+pub fn import_mcp_from_apps(
+    ctx: &CoreContext,
+    ids: Option<Vec<String>>,
+) -> Result<usize, String> {
+    let selection = ids.map(|ids| ids.into_iter().collect::<std::collections::HashSet<_>>());
+    cc_switch::McpService::import_selected(ctx.app_state(), selection.as_ref())
+        .map_err(|e| e.to_string())
 }
 
 /// 从 deep link 导入 provider（兼容旧 API）
@@ -3126,7 +3351,7 @@ pub fn get_current_omo_provider_id(ctx: &CoreContext) -> Result<String, String> 
     let provider = ctx
         .app_state()
         .db
-        .get_current_omo_provider("opencode", "omo")
+        .get_current_omo_provider(&AppType::OpenCode, "omo")
         .map_err(|e| e.to_string())?;
     Ok(provider.map(|value| value.id).unwrap_or_default())
 }
@@ -3136,13 +3361,13 @@ pub fn disable_current_omo(ctx: &CoreContext) -> Result<(), String> {
     let providers = ctx
         .app_state()
         .db
-        .get_all_providers("opencode")
+        .get_all_providers(&AppType::OpenCode)
         .map_err(|e| e.to_string())?;
     for (id, provider) in &providers {
         if provider.category.as_deref() == Some("omo") {
             ctx.app_state()
                 .db
-                .clear_omo_provider_current("opencode", id, "omo")
+                .clear_omo_provider_current(&AppType::OpenCode, id, "omo")
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -3160,7 +3385,7 @@ pub fn get_current_omo_slim_provider_id(ctx: &CoreContext) -> Result<String, Str
     let provider = ctx
         .app_state()
         .db
-        .get_current_omo_provider("opencode", "omo-slim")
+        .get_current_omo_provider(&AppType::OpenCode, "omo-slim")
         .map_err(|e| e.to_string())?;
     Ok(provider.map(|value| value.id).unwrap_or_default())
 }
@@ -3170,13 +3395,13 @@ pub fn disable_current_omo_slim(ctx: &CoreContext) -> Result<(), String> {
     let providers = ctx
         .app_state()
         .db
-        .get_all_providers("opencode")
+        .get_all_providers(&AppType::OpenCode)
         .map_err(|e| e.to_string())?;
     for (id, provider) in &providers {
         if provider.category.as_deref() == Some("omo-slim") {
             ctx.app_state()
                 .db
-                .clear_omo_provider_current("opencode", id, "omo-slim")
+                .clear_omo_provider_current(&AppType::OpenCode, id, "omo-slim")
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -3242,14 +3467,21 @@ pub struct McpConfigResponse {
 }
 
 /// 获取 MCP 配置（来自 ~/.cc-switch/config.json）
+///
+/// v4 是统一 MCP 存储（按应用的启用位），这里从统一列表过滤出该应用启用的
+/// server spec，保持旧 RPC 的响应形态。
 #[allow(deprecated)]
 pub fn get_mcp_config(ctx: &CoreContext, app: &str) -> Result<McpConfigResponse, String> {
     let config_path = cc_switch::get_app_config_path()
         .to_string_lossy()
         .to_string();
     let app_ty = AppType::from_str(app).map_err(|e| e.to_string())?;
-    let servers =
-        cc_switch::McpService::get_servers(ctx.app_state(), app_ty).map_err(|e| e.to_string())?;
+    let servers = cc_switch::McpService::get_all_servers(ctx.app_state())
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|(_, server)| server.apps.is_enabled_for(&app_ty))
+        .map(|(id, server)| (id, server.server))
+        .collect();
     Ok(McpConfigResponse {
         config_path,
         servers,
@@ -3326,6 +3558,8 @@ pub fn delete_mcp_server_in_config(ctx: &CoreContext, id: &str) -> Result<bool, 
 }
 
 /// 设置启用状态并同步到客户端配置
+///
+/// v4 用统一的 `toggle_app`（改启用位 + 写 live 配置）承担旧 `set_enabled` 的语义。
 #[allow(deprecated)]
 pub fn set_mcp_enabled(
     ctx: &CoreContext,
@@ -3334,7 +3568,8 @@ pub fn set_mcp_enabled(
     enabled: bool,
 ) -> Result<bool, String> {
     let app_ty = AppType::from_str(app).map_err(|e| e.to_string())?;
-    cc_switch::McpService::set_enabled(ctx.app_state(), app_ty, id, enabled)
+    cc_switch::McpService::toggle_app(ctx.app_state(), id, app_ty, enabled)
+        .map(|_| true)
         .map_err(|e| e.to_string())
 }
 
@@ -3451,7 +3686,7 @@ pub fn restore_env_backup(backup_path: &str) -> Result<(), String> {
 pub fn get_claude_common_config_snippet(ctx: &CoreContext) -> Result<Option<String>, String> {
     ctx.app_state()
         .db
-        .get_config_snippet("claude")
+        .get_config_snippet(&AppType::Claude)
         .map_err(|e| e.to_string())
 }
 
@@ -3471,7 +3706,7 @@ pub fn set_claude_common_config_snippet(ctx: &CoreContext, snippet: &str) -> Res
 
     ctx.app_state()
         .db
-        .set_config_snippet("claude", value)
+        .set_config_snippet(&AppType::Claude, value)
         .map_err(|e| e.to_string())
 }
 
@@ -3480,9 +3715,10 @@ pub fn get_common_config_snippet(
     ctx: &CoreContext,
     app_type: &str,
 ) -> Result<Option<String>, String> {
+    let app_ty = AppType::from_str(app_type).map_err(|e| e.to_string())?;
     ctx.app_state()
         .db
-        .get_config_snippet(app_type)
+        .get_config_snippet(&app_ty)
         .map_err(|e| e.to_string())
 }
 
@@ -3513,9 +3749,10 @@ pub fn set_common_config_snippet(
         Some(snippet.to_string())
     };
 
+    let app_ty = AppType::from_str(app_type).map_err(|e| e.to_string())?;
     ctx.app_state()
         .db
-        .set_config_snippet(app_type, value)
+        .set_config_snippet(&app_ty, value)
         .map_err(|e| e.to_string())
 }
 
@@ -3530,6 +3767,9 @@ pub use cc_switch::DeepLinkImportRequest;
 pub fn parse_deeplink(url: &str) -> Result<cc_switch::DeepLinkImportRequest, String> {
     cc_switch::parse_deeplink_url(url).map_err(|e| e.to_string())
 }
+
+/// 隐私过滤器配置（别名导出，供 dispatch 按 Core 前缀引用）
+pub use cc_switch::PrivacyFilterConfig as CorePrivacyFilterConfig;
 
 /// 合并深链接配置（从 Base64/URL 解析并填充完整配置）
 pub fn merge_deeplink_config(
@@ -3580,4 +3820,382 @@ pub fn import_from_deeplink_unified(
         }
         _ => Err(format!("Unsupported resource type: {}", request.resource)),
     }
+}
+
+// ========================
+// v4.0.56 合并后的 Web RPC 补齐（审计 A 类）
+//
+// 桌面命令层（src-tauri/src/commands）与 Web 门面共用 service 层；桌面专属的
+// tauri State / AppHandle / Channel 触点在门面里以 CoreContext / 事件发布替代。
+// ========================
+
+/// 单个会话的用量汇总（会话阅读页头部）
+pub fn get_session_usage_summary(
+    ctx: &CoreContext,
+    app_type: &str,
+    session_id: &str,
+) -> Result<UsageSummary, String> {
+    ctx.app_state()
+        .db
+        .get_session_usage_summary(app_type, session_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 最早有用量记录的日期（本地 `YYYY-MM-DD`），没有记录时为 null
+pub fn get_usage_first_date(
+    ctx: &CoreContext,
+    app_type: Option<&str>,
+    provider_name: Option<&str>,
+    model: Option<&str>,
+) -> Result<Option<String>, String> {
+    ctx.app_state()
+        .db
+        .get_first_usage_date(app_type, provider_name, model)
+        .map_err(|e| e.to_string())
+}
+
+/// 拉取 models.dev 数据（服务端 HTTP 抓取，返回 JSON 文本，前端自行解析）
+pub async fn fetch_models_dev() -> Result<String, String> {
+    cc_switch::fetch_models_dev().await
+}
+
+/// 取 USD 对各显示币种的汇率；失败时前端保留上次缓存
+pub async fn fetch_exchange_rates() -> Result<serde_json::Value, String> {
+    let rates = cc_switch::fetch_exchange_rates()
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(rates).map_err(|e| e.to_string())
+}
+
+/// 会话日志扫描最近一次完成的时间（毫秒时间戳），本次启动后还没扫过时为 null
+pub fn get_session_usage_last_sync() -> Option<i64> {
+    cc_switch::get_session_usage_last_sync()
+}
+
+/// 绑了账号的 Claude 官方卡的额度：按那个账号自己的登录查，带上它的套餐
+pub async fn get_claude_account_quota(
+    ctx: &CoreContext,
+    account_id: &str,
+) -> Result<serde_json::Value, String> {
+    let account_id = account_id.trim().to_string();
+    let result = cc_switch::query_claude_account_quota(
+        cc_switch::get_app_config_dir(),
+        account_id.clone(),
+    )
+    .await;
+    if let Ok(quota) = &result {
+        // 与桌面一致：结果按账号写进用量缓存（卡片和托盘语义上的同一份）
+        ctx.app_state()
+            .usage_cache
+            .put_claude_account(account_id, quota.quota.clone());
+    }
+    serde_json::to_value(result?).map_err(|e| e.to_string())
+}
+
+/// Claude Code 默认登录的套餐（没绑账号的官方卡显示）；没登录或凭据里没写时为 null
+pub async fn get_claude_default_plan() -> Result<serde_json::Value, String> {
+    let plan = cc_switch::get_claude_default_plan().await?;
+    serde_json::to_value(plan).map_err(|e| e.to_string())
+}
+
+/// 切卡时切换 Claude Code 登录的状态（blocked 原因 + 当前登录的账号 key）
+pub async fn get_claude_login_switch() -> Result<serde_json::Value, String> {
+    let status = cc_switch::get_claude_login_switch().await?;
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
+/// 浏览器回不到本机时，把落地页地址或登录页上的代码交给正在等待的 `claude auth login`
+pub async fn claude_account_submit_paste(
+    ctx: &CoreContext,
+    flow_id: &str,
+    pasted: &str,
+) -> Result<(), String> {
+    ctx.claude_account_manager()
+        .submit_paste(flow_id, pasted)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 在消息正文里搜索，按会话聚合；`provider_ids` 为空时不按应用过滤
+pub async fn search_session_content(
+    query: &str,
+    provider_ids: Option<Vec<String>>,
+    limit: Option<usize>,
+    request_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    cc_switch::search_session_content_json(
+        query.to_string(),
+        provider_ids,
+        limit,
+        request_id,
+    )
+    .await
+}
+
+/// 取消一次进行中的正文搜索（前端 abort 时调用）
+pub fn cancel_session_content_search(request_id: &str) {
+    cc_switch::cancel_session_content_search_json(request_id);
+}
+
+/// 在后台把会话正文索引同步到当前会话列表；进度经 Web 事件发布器以
+/// `session-index-status` 推送（桌面走 AppHandle.emit）。已在同步时只排一次重跑。
+pub fn sync_session_index() -> Result<serde_json::Value, String> {
+    cc_switch::sync_session_index_with_callback(|status| {
+        publish_web_event("session-index-status", status);
+    })
+}
+
+/// 删除会话正文索引文件（关闭「搜索消息正文」时调用）
+pub async fn clear_session_index() -> Result<bool, String> {
+    cc_switch::clear_session_index_json().await
+}
+
+/// 按 ContentRef 取工具输出 / 参数 / 思考 / diff 全文，按字符分页（默认且最多 512K 字符一页）
+pub async fn get_session_block_content(
+    provider_id: &str,
+    source_path: &str,
+    content_ref: serde_json::Value,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    cc_switch::get_session_block_content_value(
+        provider_id.to_string(),
+        source_path.to_string(),
+        content_ref,
+        offset,
+        limit,
+    )
+    .await
+}
+
+/// 读取会话图片。桌面返回原始字节（tauri Response）；Web RPC 没有 IPC 字节通道，
+/// 返回 base64 编码的字符串，前端按 `ImageRef.mediaType` 解码成 Blob。
+pub async fn get_session_image(
+    provider_id: &str,
+    source_path: &str,
+    image: serde_json::Value,
+) -> Result<String, String> {
+    cc_switch::get_session_image_base64(provider_id.to_string(), source_path.to_string(), image)
+        .await
+}
+
+/// 分块流式读取会话（同步降级）：Web RPC 没有 tauri `Channel`，无法逐包推送，
+/// 这里一次性返回与桌面分块形状相同的 `TranscriptChunk` 序列（Header → Messages → Done）。
+/// 前端若只认 Channel 包则忽略返回值并回退 get_session_messages，行为不劣化。
+pub async fn stream_session_messages(
+    provider_id: &str,
+    source_path: &str,
+) -> Result<serde_json::Value, String> {
+    cc_switch::get_session_transcript_chunks(provider_id.to_string(), source_path.to_string())
+        .await
+}
+
+/// 库里读不出来的 MCP 服务器（只给界面展示、删除）
+pub fn get_unreadable_mcp_servers(ctx: &CoreContext) -> Result<serde_json::Value, String> {
+    let servers = cc_switch::McpService::list_unreadable(ctx.app_state()).map_err(|e| e.to_string())?;
+    serde_json::to_value(servers).map_err(|e| e.to_string())
+}
+
+/// 发现未纳管的用户级 MCP（不导入、不写 live 配置）
+pub fn scan_unmanaged_mcp_servers(ctx: &CoreContext) -> Result<serde_json::Value, String> {
+    let result = cc_switch::McpService::scan_unmanaged(ctx.app_state()).map_err(|e| e.to_string())?;
+    serde_json::to_value(result).map_err(|e| e.to_string())
+}
+
+/// 按数据库里的开关把 MCP 重新写进各应用的 live 配置，逐应用返回结果。
+/// `apps` 缺省或为空时同步全部受管应用；每个应用先拿它的切换锁，与切换供应商互斥。
+pub async fn resync_mcp_to_apps(
+    ctx: &CoreContext,
+    apps: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    let targets = cc_switch::McpService::resync_targets(apps.as_deref())
+        .map_err(|e| e.to_string())?;
+    let mut outcomes = Vec::with_capacity(targets.len());
+    for app in targets {
+        let _guard = ctx
+            .app_state()
+            .proxy_service
+            .lock_switch_for_app(app.as_str())
+            .await;
+        outcomes.push(cc_switch::McpService::resync_app(ctx.app_state(), &app));
+    }
+    serde_json::to_value(outcomes).map_err(|e| e.to_string())
+}
+
+/// 启动一批有界的 MCP 连通性检查（Web 降级）：桌面把每个结果经 tauri `Channel`
+/// 推回页面；Web RPC 没有 Channel，改为逐条经 Web 事件发布器以
+/// `mcp-connectivity-result` 事件推送，命令返回批次 ID（与桌面一致）。
+pub fn start_mcp_connectivity_checks(
+    ctx: &CoreContext,
+    server_ids: Vec<String>,
+) -> Result<String, String> {
+    let servers = cc_switch::McpService::get_all_servers(ctx.app_state())
+        .map_err(|e| e.to_string())?;
+    // 用页面的启用选择：应用开关是乐观更新的，数据库的启用位可能滞后于 UI
+    let selected = servers
+        .into_iter()
+        .filter(|(id, _)| server_ids.contains(id))
+        .map(|(_, server)| server)
+        .collect();
+    Ok(cc_switch::start_checks(selected, |result| {
+        match serde_json::to_value(result) {
+            Ok(value) => {
+                publish_web_event("mcp-connectivity-result", value);
+                true
+            }
+            Err(error) => {
+                log::warn!("[McpConnectivity] 序列化连通性结果失败: {error}");
+                false
+            }
+        }
+    }))
+}
+
+/// 取消一批 MCP 连通性检查
+pub fn cancel_mcp_connectivity_checks(batch_id: &str) {
+    cc_switch::cancel_checks(batch_id);
+}
+
+/// 立即重新同步：按数据库里的开关把 Skill 重新投影到各应用目录，逐应用返回结果
+pub fn resync_skills_to_apps(ctx: &CoreContext) -> Result<serde_json::Value, String> {
+    let outcomes = cc_switch::SkillService::resync_all_apps(&ctx.app_state().db);
+    serde_json::to_value(outcomes).map_err(|e| e.to_string())
+}
+
+/// 刷新本机技能的元数据快照（技能页打开时后台执行）
+pub fn refresh_local_skill_metadata(ctx: &CoreContext) -> Result<usize, String> {
+    cc_switch::SkillService::refresh_local_skill_metadata(&ctx.app_state().db)
+        .map_err(|e| e.to_string())
+}
+
+/// 设置了访问令牌的技能仓库主机（不含令牌本身）
+pub fn get_skill_repo_tokens(ctx: &CoreContext) -> Result<serde_json::Value, String> {
+    let list = get_skill_service(ctx)?.repo_token_list().map_err(|e| e.to_string())?;
+    serde_json::to_value(list).map_err(|e| e.to_string())
+}
+
+/// 保存（覆盖）一台主机的技能仓库访问令牌，返回规范化后的主机名。
+/// 读写钥匙串会起子进程，放到阻塞线程里做（与桌面命令一致）。
+pub async fn set_skill_repo_token(ctx: &CoreContext, host: &str, token: &str) -> Result<String, String> {
+    let service = Arc::clone(get_skill_service(ctx)?);
+    let host = host.to_string();
+    let token = token.to_string();
+    tokio::task::spawn_blocking(move || service.set_repo_token(&host, &token))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// 删除一台主机的技能仓库访问令牌，返回规范化后的主机名
+pub async fn delete_skill_repo_token(ctx: &CoreContext, host: &str) -> Result<String, String> {
+    let service = Arc::clone(get_skill_service(ctx)?);
+    let host = host.to_string();
+    tokio::task::spawn_blocking(move || service.delete_repo_token(&host))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// CC Switch 目录下放 Skill 主副本的位置（改过配置目录就是改后的）
+pub async fn get_cc_switch_skills_dir() -> Result<String, String> {
+    cc_switch::get_cc_switch_skills_dir().await
+}
+
+/// Codex 会话压缩开关当前是否开启
+pub async fn get_codex_session_compression() -> Result<bool, String> {
+    cc_switch::get_codex_session_compression()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 开关 Codex 会话压缩，返回写入后的状态
+pub async fn set_codex_session_compression(ctx: &CoreContext, enabled: bool) -> Result<bool, String> {
+    cc_switch::set_codex_session_compression(ctx.app_state().db.clone(), enabled).await
+}
+
+/// Codex 会话目录（sessions + archived_sessions）当前占用的字节数
+pub async fn get_codex_sessions_disk_usage() -> Result<u64, String> {
+    cc_switch::get_codex_sessions_disk_usage().await
+}
+
+/// 读取隐私过滤器配置
+pub fn get_privacy_filter_config(ctx: &CoreContext) -> Result<serde_json::Value, String> {
+    let config = ctx
+        .app_state()
+        .db
+        .get_privacy_filter_config()
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(config).map_err(|e| e.to_string())
+}
+
+/// 更新隐私过滤器配置；开关打开时在后台预热规则编译（与桌面命令一致）
+pub fn set_privacy_filter_config(
+    ctx: &CoreContext,
+    config: cc_switch::PrivacyFilterConfig,
+) -> Result<bool, String> {
+    ctx.app_state()
+        .db
+        .set_privacy_filter_config(&config)
+        .map_err(|e| e.to_string())?;
+    if config.enabled {
+        std::thread::spawn(cc_switch::warm_up_privacy_filter);
+    }
+    Ok(true)
+}
+
+/// 在本机遗忘 WebDAV 同步设置（远端快照不动）。与桌面命令一致持有同步锁。
+pub async fn webdav_sync_clear_settings() -> Result<serde_json::Value, String> {
+    cc_switch::webdav_run_with_sync_lock(async {
+        cc_switch::set_webdav_sync_settings(None)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "success": true }))
+}
+
+/// 在本机遗忘 S3 同步设置（远端快照不动）。与桌面命令一致持有同步锁。
+pub async fn s3_sync_clear_settings() -> Result<serde_json::Value, String> {
+    cc_switch::s3_run_with_sync_lock(async {
+        cc_switch::set_s3_sync_settings(None)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "success": true }))
+}
+
+/// 库里读不出来的供应商（只给界面展示、删除）
+pub fn get_unreadable_providers(
+    ctx: &CoreContext,
+    app: &str,
+) -> Result<serde_json::Value, String> {
+    let app_type = AppType::from_str(app).map_err(|e| e.to_string())?;
+    let entries = cc_switch::ProviderService::list_unreadable(ctx.app_state(), app_type)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(entries).map_err(|e| e.to_string())
+}
+
+/// OpenCode 顶层 `model`（`<provider>/<model>`）
+pub fn get_opencode_default_model() -> Result<Option<String>, String> {
+    cc_switch::get_opencode_default_model().map_err(|e| e.to_string())
+}
+
+/// 设置 OpenCode 顶层 `model`（`<provider>/<model>`）
+pub fn set_opencode_default_model(model: &str) -> Result<(), String> {
+    cc_switch::set_opencode_default_model(model.to_string()).map_err(|e| e.to_string())
+}
+
+/// 官方 Copilot CLI 卡片没绑账号时，用量查询跟着 Copilot CLI 当前登录的账号走。
+/// Copilot CLI 没登录时返回 null。
+pub async fn copilot_cli_signed_in_account(
+    ctx: &CoreContext,
+) -> Result<serde_json::Value, String> {
+    let auth_manager = ctx.copilot_auth_manager.read().await;
+    let account = cc_switch::copilot_cli_signed_in_account_with(&auth_manager).await?;
+    serde_json::to_value(account).map_err(|e| e.to_string())
+}
+
+/// 检查出站链路（不动配置、不改变当前路由）
+pub async fn diagnose_ip(url: &str) -> Result<serde_json::Value, String> {
+    let report = cc_switch::diagnose_ip(url.to_string()).await?;
+    serde_json::to_value(report).map_err(|e| e.to_string())
 }

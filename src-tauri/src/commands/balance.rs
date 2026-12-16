@@ -1,3 +1,4 @@
+#[cfg(feature = "desktop")]
 use crate::provider::UsageResult;
 
 #[cfg(feature = "desktop")]

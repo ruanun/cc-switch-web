@@ -305,12 +305,64 @@ rpc_business_methods!(
     "import_from_deeplink_unified",
     "get_init_error",
     "get_migration_result",
+    // ---- v4.0.56 合并后的 A 类补齐（审计报告）----
+    "fetch_models_dev",
+    "get_claude_account_quota",
+    "get_claude_default_plan",
+    "get_claude_login_switch",
+    "claude_account_submit_paste",
+    "get_session_usage_summary",
+    "get_usage_first_date",
+    "fetch_exchange_rates",
+    "get_session_usage_last_sync",
+    "auth_cancel_login",
+    "webdav_sync_clear_settings",
+    "s3_sync_clear_settings",
+    "resync_mcp_to_apps",
+    "get_codex_session_compression",
+    "set_codex_session_compression",
+    "get_codex_sessions_disk_usage",
+    "search_session_content",
+    "cancel_session_content_search",
+    "sync_session_index",
+    "clear_session_index",
+    "get_unreadable_providers",
+    "get_unreadable_mcp_servers",
+    "get_opencode_default_model",
+    "set_opencode_default_model",
+    "scan_unmanaged_mcp_servers",
+    "start_mcp_connectivity_checks",
+    "cancel_mcp_connectivity_checks",
+    "resync_skills_to_apps",
+    "refresh_local_skill_metadata",
+    "get_skill_repo_tokens",
+    "set_skill_repo_token",
+    "delete_skill_repo_token",
+    "get_cc_switch_skills_dir",
+    "get_privacy_filter_config",
+    "set_privacy_filter_config",
+    "copilot_cli_signed_in_account",
+    "diagnose_ip",
+    "stream_session_messages",
+    "get_session_image",
+    "get_session_block_content",
 );
 
 fn get_str_param<'a>(params: &'a Value, keys: &[&str]) -> Result<&'a str, RpcError> {
     keys.iter()
         .find_map(|key| params.get(*key).and_then(|v| v.as_str()))
         .ok_or_else(|| RpcError::invalid_params(format!("missing '{}' field", keys[0])))
+}
+
+/// v4 的 Database/服务层方法按 `&AppType` 收参，这里统一解析应用参数。
+fn get_app_type_param(
+    params: &Value,
+    keys: &[&str],
+) -> Result<cc_switch_core::CoreAppType, RpcError> {
+    let app = get_str_param(params, keys)?;
+    use std::str::FromStr;
+    cc_switch_core::CoreAppType::from_str(app)
+        .map_err(|e| RpcError::invalid_params(format!("invalid app type '{app}': {e}")))
 }
 
 fn get_optional_str_param<'a>(
@@ -658,9 +710,14 @@ pub async fn dispatch_command(
                 .get("githubDomain")
                 .or_else(|| params.get("github_domain"))
                 .and_then(|v| v.as_str());
-            let response = cc_switch_core::auth_start_login(core, auth_provider, github_domain)
-                .await
-                .map_err(RpcError::app_error)?;
+            let login_method = params
+                .get("loginMethod")
+                .or_else(|| params.get("login_method"))
+                .and_then(|v| v.as_str());
+            let response =
+                cc_switch_core::auth_start_login(core, auth_provider, github_domain, login_method)
+                    .await
+                    .map_err(RpcError::app_error)?;
             serde_json::to_value(response).map_err(|e| RpcError::internal_error(e.to_string()))
         }
 
@@ -1042,23 +1099,24 @@ pub async fn dispatch_command(
         }
 
         "get_stream_check_config" => {
+            // v4 的 StreamCheckConfig 固定默认值且不再派生 serde，这里手工序列化
             let config =
                 cc_switch_core::get_stream_check_config(core).map_err(RpcError::app_error)?;
 
-            serde_json::to_value(config).map_err(|e| RpcError::internal_error(e.to_string()))
+            Ok(serde_json::json!({
+                "timeoutSecs": config.timeout_secs,
+                "maxRetries": config.max_retries,
+                "degradedThresholdMs": config.degraded_threshold_ms,
+            }))
         }
 
         "save_stream_check_config" => {
-            let config_value = params
+            // v4 的检查参数固定默认值（不再可持久化）；保留命令兼容，校验参数存在即可
+            params
                 .get("config")
                 .ok_or_else(|| RpcError::invalid_params("missing 'config' field"))?;
 
-            let config: cc_switch_core::StreamCheckConfig =
-                serde_json::from_value(config_value.clone()).map_err(|e| {
-                    RpcError::invalid_params(format!("invalid 'config' value: {e}"))
-                })?;
-
-            cc_switch_core::save_stream_check_config(core, config).map_err(RpcError::app_error)?;
+            cc_switch_core::save_stream_check_config(core).map_err(RpcError::app_error)?;
 
             Ok(Value::Null)
         }
@@ -1260,6 +1318,11 @@ pub async fn dispatch_command(
         }
 
         "update_pi_provider_usage_script" => {
+            // v4 前端按 pi 家族应用（omp 等）调用，缺省沿用旧的 pi 语义
+            let app = params
+                .get("app")
+                .and_then(|v| v.as_str())
+                .unwrap_or("pi");
             let id = get_str_param(params, &["id"])?;
             let usage_script: cc_switch_core::UsageScript = params
                 .get("usageScript")
@@ -1271,8 +1334,9 @@ pub async fn dispatch_command(
                     )
                 })?;
 
-            let changed = cc_switch_core::update_pi_provider_usage_script(core, id, usage_script)
-                .map_err(RpcError::app_error)?;
+            let changed =
+                cc_switch_core::update_pi_provider_usage_script(core, app, id, usage_script)
+                    .map_err(RpcError::app_error)?;
 
             serde_json::to_value(changed).map_err(|e| RpcError::internal_error(e.to_string()))
         }
@@ -1446,11 +1510,12 @@ pub async fn dispatch_command(
                 .get_takeover_status()
                 .await
                 .map_err(RpcError::app_error)?;
+            // 与桌面 stop_proxy_server 一致：v4 的接管状态只覆盖这几个应用
             if takeover.claude
                 || takeover.codex
                 || takeover.gemini
-                || takeover.opencode
-                || takeover.openclaw
+                || takeover.grokbuild
+                || takeover.claude_desktop
             {
                 return Err(RpcError::app_error(
                     "仍有应用处于代理接管状态，请先在设置中关闭对应应用接管后再停止本地路由。"
@@ -1468,9 +1533,8 @@ pub async fn dispatch_command(
         }
 
         "stop_proxy_with_restore" => {
-            core.app_state()
-                .proxy_service
-                .stop_with_restore()
+            // v4：所有应用先退回直连再停代理（桌面命令即 mode::controller::exit_all）
+            cc_switch_core::mode::controller::exit_all(core.app_state())
                 .await
                 .map_err(RpcError::app_error)?;
 
@@ -1489,14 +1553,32 @@ pub async fn dispatch_command(
         }
 
         "set_proxy_takeover_for_app" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
             let enabled = get_bool_param(params, &["enabled"])?;
+            // `stack` 为真进入 Stack 模式；`route` 是确认框选的路由目标（Stack 下是默认那家）
+            let stack = params.get("stack").and_then(Value::as_bool);
+            let route = params.get("route").and_then(Value::as_str);
 
-            core.app_state()
-                .proxy_service
-                .set_takeover_for_app(app_type, enabled)
+            // 与桌面 require_mode_app 一致：只有支持本地路由的应用能接管
+            if !app.spec().route_mode {
+                return Err(RpcError::app_error(format!(
+                    "{} 不支持本地路由",
+                    app.as_str()
+                )));
+            }
+
+            if enabled {
+                cc_switch_core::mode::controller::enter_with_route(
+                    core.app_state(),
+                    &app,
+                    stack.unwrap_or(false),
+                    route,
+                )
                 .await
-                .map_err(RpcError::app_error)?;
+            } else {
+                cc_switch_core::mode::controller::exit(core.app_state(), &app).await
+            }
+            .map_err(RpcError::app_error)?;
 
             Ok(Value::Null)
         }
@@ -1513,10 +1595,11 @@ pub async fn dispatch_command(
         }
 
         "get_proxy_config" => {
+            // v4 移除了 ProxyService::get_config；旧 RPC 映射到全局代理配置
             let config = core
                 .app_state()
-                .proxy_service
-                .get_config()
+                .db
+                .get_global_proxy_config()
                 .await
                 .map_err(RpcError::app_error)?;
 
@@ -1531,9 +1614,10 @@ pub async fn dispatch_command(
             let config = serde_json::from_value(config_value.clone())
                 .map_err(|e| RpcError::invalid_params(format!("invalid 'config' value: {e}")))?;
 
+            // v4 用 ProxyService::update_global_config 承担旧 update_config 的语义
             core.app_state()
                 .proxy_service
-                .update_config(&config)
+                .update_global_config(&config)
                 .await
                 .map_err(RpcError::app_error)?;
 
@@ -1569,12 +1653,12 @@ pub async fn dispatch_command(
         }
 
         "get_proxy_config_for_app" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
 
             let config = core
                 .app_state()
                 .db
-                .get_proxy_config_for_app(app_type)
+                .get_proxy_config_for_app(&app)
                 .await
                 .map_err(RpcError::app_error)?;
 
@@ -1603,29 +1687,35 @@ pub async fn dispatch_command(
         )),
 
         "is_live_takeover_active" => {
-            let active = core
+            // v4 移除了 is_takeover_active：用接管状态的任一应用判断
+            let takeover = core
                 .app_state()
                 .proxy_service
-                .is_takeover_active()
+                .get_takeover_status()
                 .await
                 .map_err(RpcError::app_error)?;
+            let active = takeover.claude
+                || takeover.codex
+                || takeover.gemini
+                || takeover.grokbuild
+                || takeover.claude_desktop
+                || takeover.agy;
             Ok(serde_json::json!(active))
         }
 
         "switch_proxy_provider" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
             let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
 
-            core.app_state()
-                .proxy_service
-                .switch_proxy_target(app_type, provider_id)
+            // v4：路由目标切换走 mode::controller::set_route（同桌面 set_proxy_route）
+            cc_switch_core::mode::controller::set_route(core.app_state(), &app, provider_id)
                 .await
                 .map_err(RpcError::app_error)?;
 
             let _ = state.event_bus.send(ServerEvent {
                 name: "provider-switched".to_string(),
                 payload: serde_json::json!({
-                    "appType": app_type,
+                    "appType": app.as_str(),
                     "providerId": provider_id,
                     "source": "webProxySwitch"
                 }),
@@ -1636,12 +1726,20 @@ pub async fn dispatch_command(
 
         "get_provider_health" => {
             let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
+
+            // 与桌面一致：只有支持本地路由的应用有健康状态
+            if !app.spec().route_mode {
+                return Err(RpcError::app_error(format!(
+                    "{} 不支持本地路由",
+                    app.as_str()
+                )));
+            }
 
             let health = core
                 .app_state()
                 .db
-                .get_provider_health(provider_id, app_type)
+                .get_provider_health(provider_id, &app)
                 .await
                 .map_err(RpcError::app_error)?;
 
@@ -1650,17 +1748,13 @@ pub async fn dispatch_command(
 
         "reset_circuit_breaker" => {
             let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
 
+            // v4：update_provider_health 更名为 update_provider_health_with_threshold
+            // （threshold=1 立即恢复健康）；熔断器的进程内状态随健康记录重置
             core.app_state()
                 .db
-                .update_provider_health(provider_id, app_type, true, None)
-                .await
-                .map_err(RpcError::app_error)?;
-
-            core.app_state()
-                .proxy_service
-                .reset_provider_circuit_breaker(provider_id, app_type)
+                .update_provider_health_with_threshold(provider_id, &app, true, None, 1)
                 .await
                 .map_err(RpcError::app_error)?;
 
@@ -1668,35 +1762,16 @@ pub async fn dispatch_command(
         }
 
         "get_circuit_breaker_config" => {
-            let config = core
-                .app_state()
-                .db
-                .get_circuit_breaker_config()
-                .await
-                .map_err(RpcError::app_error)?;
-
-            serde_json::to_value(config).map_err(|e| RpcError::internal_error(e.to_string()))
+            // v4 移除了全局熔断配置（改为 per-app 的 AppProxyConfig.circuit_* 字段，
+            // 由 get/update_proxy_config_for_app 读写）；旧 RPC 无应用参数，返回空
+            Ok(Value::Null)
         }
 
         "update_circuit_breaker_config" => {
-            let config_value = params
+            // v4 移除了全局熔断配置；旧 RPC 保留命令兼容，不做任何写入
+            params
                 .get("config")
                 .ok_or_else(|| RpcError::invalid_params("missing 'config' field"))?;
-
-            let config = serde_json::from_value(config_value.clone())
-                .map_err(|e| RpcError::invalid_params(format!("invalid 'config' value: {e}")))?;
-
-            core.app_state()
-                .db
-                .update_circuit_breaker_config(&config)
-                .await
-                .map_err(RpcError::app_error)?;
-
-            core.app_state()
-                .proxy_service
-                .update_circuit_breaker_configs(config)
-                .await
-                .map_err(RpcError::app_error)?;
 
             Ok(Value::Null)
         }
@@ -1704,60 +1779,61 @@ pub async fn dispatch_command(
         "get_circuit_breaker_stats" => Ok(Value::Null),
 
         "get_failover_queue" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
 
             let queue = core
                 .app_state()
                 .db
-                .get_failover_queue(app_type)
+                .get_failover_queue(&app)
                 .map_err(RpcError::app_error)?;
 
             serde_json::to_value(queue).map_err(|e| RpcError::internal_error(e.to_string()))
         }
 
         "get_available_providers_for_failover" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
 
+            // v4 更名为 get_failover_providers
             let providers = core
                 .app_state()
                 .db
-                .get_available_providers_for_failover(app_type)
+                .get_failover_providers(&app)
                 .map_err(RpcError::app_error)?;
 
             serde_json::to_value(providers).map_err(|e| RpcError::internal_error(e.to_string()))
         }
 
         "add_to_failover_queue" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
             let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
 
             core.app_state()
                 .db
-                .add_to_failover_queue(app_type, provider_id)
+                .add_to_failover_queue(&app, provider_id)
                 .map_err(RpcError::app_error)?;
 
             Ok(Value::Null)
         }
 
         "remove_from_failover_queue" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
             let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
 
             core.app_state()
                 .db
-                .remove_from_failover_queue(app_type, provider_id)
+                .remove_from_failover_queue(&app, provider_id)
                 .map_err(RpcError::app_error)?;
 
             Ok(Value::Null)
         }
 
         "get_auto_failover_enabled" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
 
             let enabled = core
                 .app_state()
                 .db
-                .get_proxy_config_for_app(app_type)
+                .get_proxy_config_for_app(&app)
                 .await
                 .map(|config| config.auto_failover_enabled)
                 .map_err(RpcError::app_error)?;
@@ -1766,21 +1842,38 @@ pub async fn dispatch_command(
         }
 
         "set_auto_failover_enabled" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
             let enabled = get_bool_param(params, &["enabled"])?;
 
+            // 与桌面 require_failover_app 一致：只有带本地代理数据面的应用支持故障转移
+            if !app.spec().local_proxy {
+                return Err(RpcError::app_error(format!(
+                    "{} 不支持故障转移",
+                    app.as_str()
+                )));
+            }
+
+            // 与桌面一致：开启前要求该应用已在路由模式
+            if enabled && !cc_switch_core::mode::current::is_proxy(&app) {
+                return Err(RpcError::app_error(
+                    "需要先让该应用进入路由模式，再开启故障转移".to_string(),
+                ));
+            }
+
+            // 队列为空时把当前供应商自动加入作为 P1，避免"必须先加队列才能开启"的死锁
+            let mut auto_added_provider_id: Option<String> = None;
             let p1_provider_id = if enabled {
                 let mut queue = core
                     .app_state()
                     .db
-                    .get_failover_queue(app_type)
+                    .get_failover_queue(&app)
                     .map_err(RpcError::app_error)?;
 
                 if queue.is_empty() {
                     let current_id = core
                         .app_state()
                         .db
-                        .get_current_provider(app_type)
+                        .get_current_provider(&app)
                         .map_err(RpcError::app_error)?
                         .ok_or_else(|| {
                             RpcError::app_error(
@@ -1790,13 +1883,14 @@ pub async fn dispatch_command(
 
                     core.app_state()
                         .db
-                        .add_to_failover_queue(app_type, &current_id)
+                        .add_to_failover_queue(&app, &current_id)
                         .map_err(RpcError::app_error)?;
+                    auto_added_provider_id = Some(current_id);
 
                     queue = core
                         .app_state()
                         .db
-                        .get_failover_queue(app_type)
+                        .get_failover_queue(&app)
                         .map_err(RpcError::app_error)?;
                 }
 
@@ -1810,13 +1904,33 @@ pub async fn dispatch_command(
                 None
             };
 
+            // 与桌面一致：先切到 P1，成功后才写入 auto_failover_enabled=true，
+            // 避免 P1 不可切换时留下"开关已开但目标未切"的脏状态。
+            // 桌面在 settled 锁内切（switch_route_for_failover_locked）；Web 无锁直接切。
+            if let Some(provider_id) = &p1_provider_id {
+                if let Err(e) =
+                    cc_switch_core::mode::controller::set_route(core.app_state(), &app, provider_id)
+                        .await
+                {
+                    if let Some(added) = &auto_added_provider_id {
+                        let _ = core
+                            .app_state()
+                            .db
+                            .remove_from_failover_queue(&app, added);
+                    }
+                    return Err(RpcError::app_error(e));
+                }
+            }
+
             let mut config = core
                 .app_state()
                 .db
-                .get_proxy_config_for_app(app_type)
+                .get_proxy_config_for_app(&app)
                 .await
                 .map_err(RpcError::app_error)?;
+            // `enabled` 是模式的镜像，与桌面写回逻辑保持一致
             config.auto_failover_enabled = enabled;
+            config.enabled = cc_switch_core::mode::current::is_proxy(&app);
 
             core.app_state()
                 .db
@@ -1825,16 +1939,10 @@ pub async fn dispatch_command(
                 .map_err(RpcError::app_error)?;
 
             if let Some(provider_id) = p1_provider_id {
-                core.app_state()
-                    .proxy_service
-                    .switch_proxy_target(app_type, &provider_id)
-                    .await
-                    .map_err(RpcError::app_error)?;
-
                 let _ = state.event_bus.send(ServerEvent {
                     name: "provider-switched".to_string(),
                     payload: serde_json::json!({
-                        "appType": app_type,
+                        "appType": app.as_str(),
                         "providerId": provider_id,
                         "source": "failoverEnabled"
                     }),
@@ -1845,38 +1953,26 @@ pub async fn dispatch_command(
         }
 
         "get_default_cost_multiplier" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
-
-            let value = core
-                .app_state()
-                .db
-                .get_default_cost_multiplier(app_type)
-                .await
-                .map_err(RpcError::app_error)?;
-
-            Ok(serde_json::json!(value))
+            // v4 移除了按应用的默认成本倍率查询；旧 RPC 保留命令兼容，返回空
+            get_app_type_param(params, &["appType", "app_type"])?;
+            Ok(Value::Null)
         }
 
         "set_default_cost_multiplier" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
-            let value = get_str_param(params, &["value"])?;
-
-            core.app_state()
-                .db
-                .set_default_cost_multiplier(app_type, value)
-                .await
-                .map_err(RpcError::app_error)?;
+            // v4 移除了按应用的默认成本倍率写入；旧 RPC 保留命令兼容，不做任何写入
+            get_app_type_param(params, &["appType", "app_type"])?;
+            get_str_param(params, &["value"])?;
 
             Ok(Value::Null)
         }
 
         "get_pricing_model_source" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
 
             let value = core
                 .app_state()
                 .db
-                .get_pricing_model_source(app_type)
+                .get_pricing_model_source(&app)
                 .await
                 .map_err(RpcError::app_error)?;
 
@@ -1884,12 +1980,12 @@ pub async fn dispatch_command(
         }
 
         "set_pricing_model_source" => {
-            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let app = get_app_type_param(params, &["appType", "app_type"])?;
             let value = get_str_param(params, &["value"])?;
 
             core.app_state()
                 .db
-                .set_pricing_model_source(app_type, value)
+                .set_pricing_model_source(&app, value)
                 .await
                 .map_err(RpcError::app_error)?;
 
@@ -2232,7 +2328,11 @@ pub async fn dispatch_command(
         }
 
         "webdav_sync_upload" => {
-            let result = cc_switch_core::webdav_sync_upload(core)
+            let allow_plaintext_overwrite = params
+                .get("allowPlaintextOverwrite")
+                .or_else(|| params.get("allow_plaintext_overwrite"))
+                .and_then(Value::as_bool);
+            let result = cc_switch_core::webdav_sync_upload(core, allow_plaintext_overwrite)
                 .await
                 .map_err(RpcError::app_error)?;
             Ok(result)
@@ -2634,7 +2734,17 @@ pub async fn dispatch_command(
                         RpcError::invalid_params(format!("invalid 'tools' value: {e}"))
                     })
                 })?;
-            cc_switch_core::probe_tool_installations(tools)
+            let native_only = params.get("nativeOnly").and_then(Value::as_bool);
+            let install_method = params
+                .get("installMethod")
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    serde_json::from_value::<cc_switch_core::InstallMethod>(value.clone())
+                        .map_err(|e| RpcError::invalid_params(format!("invalid 'installMethod' value: {e}")))
+                })
+                .transpose()?;
+            let include_latest = params.get("includeLatest").and_then(Value::as_bool);
+            cc_switch_core::probe_tool_installations(tools, native_only, install_method, include_latest)
                 .await
                 .map_err(RpcError::app_error)
         }
@@ -2648,7 +2758,11 @@ pub async fn dispatch_command(
         }
 
         "import_mcp_from_apps" => {
-            let count = cc_switch_core::import_mcp_from_apps(core).map_err(RpcError::app_error)?;
+            let ids = params.get("ids").and_then(|v| {
+                serde_json::from_value::<Vec<String>>(v.clone()).ok()
+            });
+            let count =
+                cc_switch_core::import_mcp_from_apps(core, ids).map_err(RpcError::app_error)?;
             Ok(serde_json::json!(count))
         }
 
@@ -3478,9 +3592,15 @@ pub async fn dispatch_command(
                 .map_err(RpcError::app_error)
         }
 
-        "s3_sync_upload" => cc_switch_core::s3_sync_upload(core)
-            .await
-            .map_err(RpcError::app_error),
+        "s3_sync_upload" => {
+            let allow_plaintext_overwrite = params
+                .get("allowPlaintextOverwrite")
+                .or_else(|| params.get("allow_plaintext_overwrite"))
+                .and_then(Value::as_bool);
+            cc_switch_core::s3_sync_upload(core, allow_plaintext_overwrite)
+                .await
+                .map_err(RpcError::app_error)
+        }
 
         "s3_sync_download" => cc_switch_core::s3_sync_download(core)
             .await
@@ -3563,6 +3683,344 @@ pub async fn dispatch_command(
                 .map_err(RpcError::app_error)?;
 
             Ok(result)
+        }
+
+        // ========================
+        // v4.0.56 合并后的 A 类补齐（审计报告）
+        // ========================
+
+        "fetch_models_dev" => {
+            let raw = cc_switch_core::fetch_models_dev()
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(raw))
+        }
+
+        "get_claude_account_quota" => {
+            let account_id = get_str_param(params, &["accountId", "account_id"])?;
+            let quota = cc_switch_core::get_claude_account_quota(core, account_id)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(quota)
+        }
+
+        "get_claude_default_plan" => cc_switch_core::get_claude_default_plan()
+            .await
+            .map_err(RpcError::app_error),
+
+        "get_claude_login_switch" => cc_switch_core::get_claude_login_switch()
+            .await
+            .map_err(RpcError::app_error),
+
+        "claude_account_submit_paste" => {
+            let flow_id = get_str_param(params, &["flowId", "flow_id"])?;
+            let pasted = get_str_param(params, &["pasted"])?;
+            cc_switch_core::claude_account_submit_paste(core, flow_id, pasted)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(Value::Null)
+        }
+
+        "get_session_usage_summary" => {
+            let app_type = get_str_param(params, &["appType", "app_type"])?;
+            let session_id = get_str_param(params, &["sessionId", "session_id"])?;
+            let summary = cc_switch_core::get_session_usage_summary(core, app_type, session_id)
+                .map_err(RpcError::app_error)?;
+            serde_json::to_value(summary).map_err(|e| RpcError::internal_error(e.to_string()))
+        }
+
+        "get_usage_first_date" => {
+            let app_type = get_optional_str_param(params, &["appType", "app_type"])?;
+            let provider_name = get_optional_str_param(params, &["providerName", "provider_name"])?;
+            let model = get_optional_str_param(params, &["model"])?;
+            let first_date = cc_switch_core::get_usage_first_date(
+                core,
+                app_type,
+                provider_name,
+                model,
+            )
+            .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(first_date))
+        }
+
+        "fetch_exchange_rates" => cc_switch_core::fetch_exchange_rates()
+            .await
+            .map_err(RpcError::app_error),
+
+        "get_session_usage_last_sync" => {
+            let last_sync = cc_switch_core::get_session_usage_last_sync();
+            Ok(serde_json::json!(last_sync))
+        }
+
+        "auth_cancel_login" => {
+            let auth_provider = get_str_param(params, &["authProvider", "auth_provider"])?;
+            let device_code = get_str_param(params, &["deviceCode", "device_code"])?;
+            let cancelled = cc_switch_core::auth_cancel_login(core, auth_provider, device_code)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(cancelled))
+        }
+
+        "webdav_sync_clear_settings" => cc_switch_core::webdav_sync_clear_settings()
+            .await
+            .map_err(RpcError::app_error),
+
+        "s3_sync_clear_settings" => cc_switch_core::s3_sync_clear_settings()
+            .await
+            .map_err(RpcError::app_error),
+
+        "resync_mcp_to_apps" => {
+            let apps = params
+                .get("apps")
+                .and_then(|v| v.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect::<Vec<String>>()
+                });
+            let outcomes = cc_switch_core::resync_mcp_to_apps(core, apps)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(outcomes)
+        }
+
+        "get_codex_session_compression" => {
+            let enabled = cc_switch_core::get_codex_session_compression()
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(enabled))
+        }
+
+        "set_codex_session_compression" => {
+            let enabled = get_bool_param(params, &["enabled"])?;
+            let enabled = cc_switch_core::set_codex_session_compression(core, enabled)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(enabled))
+        }
+
+        "get_codex_sessions_disk_usage" => {
+            let usage = cc_switch_core::get_codex_sessions_disk_usage()
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(usage))
+        }
+
+        "search_session_content" => {
+            let query = get_str_param(params, &["query"])?;
+            let provider_ids = params
+                .get("providerIds")
+                .or_else(|| params.get("provider_ids"))
+                .and_then(|v| v.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect::<Vec<String>>()
+                });
+            let limit = get_optional_u32_param(params, &["limit"])?
+                .map(|value| value as usize);
+            let request_id = get_optional_str_param(params, &["requestId", "request_id"])?
+                .map(str::to_string);
+            let result = cc_switch_core::search_session_content(
+                query,
+                provider_ids,
+                limit,
+                request_id,
+            )
+            .await
+            .map_err(RpcError::app_error)?;
+            Ok(result)
+        }
+
+        "cancel_session_content_search" => {
+            let request_id = get_str_param(params, &["requestId", "request_id"])?;
+            cc_switch_core::cancel_session_content_search(request_id);
+            Ok(Value::Null)
+        }
+
+        "sync_session_index" => {
+            let status = cc_switch_core::sync_session_index().map_err(RpcError::app_error)?;
+            Ok(status)
+        }
+
+        "clear_session_index" => {
+            let cleared = cc_switch_core::clear_session_index()
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(cleared))
+        }
+
+        "get_unreadable_providers" => {
+            let app = get_str_param(params, &["app"])?;
+            let entries = cc_switch_core::get_unreadable_providers(core, app)
+                .map_err(RpcError::app_error)?;
+            Ok(entries)
+        }
+
+        "get_unreadable_mcp_servers" => {
+            let servers = cc_switch_core::get_unreadable_mcp_servers(core)
+                .map_err(RpcError::app_error)?;
+            Ok(servers)
+        }
+
+        "get_opencode_default_model" => {
+            let model = cc_switch_core::get_opencode_default_model()
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(model))
+        }
+
+        "set_opencode_default_model" => {
+            let model = get_str_param(params, &["model"])?;
+            cc_switch_core::set_opencode_default_model(model)
+                .map_err(RpcError::app_error)?;
+            Ok(Value::Null)
+        }
+
+        "scan_unmanaged_mcp_servers" => {
+            let result = cc_switch_core::scan_unmanaged_mcp_servers(core)
+                .map_err(RpcError::app_error)?;
+            Ok(result)
+        }
+
+        "start_mcp_connectivity_checks" => {
+            let server_ids = params
+                .get("serverIds")
+                .or_else(|| params.get("server_ids"))
+                .and_then(|v| v.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect::<Vec<String>>()
+                })
+                .unwrap_or_default();
+            // 桌面把逐条结果经 tauri Channel 推回；Web RPC 无 Channel，
+            // core 门面改为逐条发 `mcp-connectivity-result` 事件（降级，见该函数注释）
+            let batch_id = cc_switch_core::start_mcp_connectivity_checks(core, server_ids)
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(batch_id))
+        }
+
+        "cancel_mcp_connectivity_checks" => {
+            let batch_id = get_str_param(params, &["batchId", "batch_id"])?;
+            cc_switch_core::cancel_mcp_connectivity_checks(batch_id);
+            Ok(Value::Null)
+        }
+
+        "resync_skills_to_apps" => {
+            let outcomes = cc_switch_core::resync_skills_to_apps(core)
+                .map_err(RpcError::app_error)?;
+            Ok(outcomes)
+        }
+
+        "refresh_local_skill_metadata" => {
+            let refreshed = cc_switch_core::refresh_local_skill_metadata(core)
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(refreshed))
+        }
+
+        "get_skill_repo_tokens" => {
+            let tokens = cc_switch_core::get_skill_repo_tokens(core)
+                .map_err(RpcError::app_error)?;
+            Ok(tokens)
+        }
+
+        "set_skill_repo_token" => {
+            let host = get_str_param(params, &["host"])?;
+            let token = get_str_param(params, &["token"])?;
+            let normalized = cc_switch_core::set_skill_repo_token(core, host, token)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(normalized))
+        }
+
+        "delete_skill_repo_token" => {
+            let host = get_str_param(params, &["host"])?;
+            let normalized = cc_switch_core::delete_skill_repo_token(core, host)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(normalized))
+        }
+
+        "get_cc_switch_skills_dir" => {
+            let dir = cc_switch_core::get_cc_switch_skills_dir()
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(dir))
+        }
+
+        "get_privacy_filter_config" => {
+            let config = cc_switch_core::get_privacy_filter_config(core)
+                .map_err(RpcError::app_error)?;
+            Ok(config)
+        }
+
+        "set_privacy_filter_config" => {
+            let config: cc_switch_core::CorePrivacyFilterConfig = params
+                .get("config")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .ok_or_else(|| {
+                    RpcError::invalid_params("missing or invalid 'config' parameter".to_string())
+                })?;
+            cc_switch_core::set_privacy_filter_config(core, config)
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(true))
+        }
+
+        "copilot_cli_signed_in_account" => {
+            let account = cc_switch_core::copilot_cli_signed_in_account(core)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(account)
+        }
+
+        "diagnose_ip" => {
+            let url = get_str_param(params, &["url"])?;
+            let report = cc_switch_core::diagnose_ip(url)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(report)
+        }
+
+        // 分块流式读会话在 Web 上同步降级：一次性返回 TranscriptChunk 序列（见 core 门面注释）
+        "stream_session_messages" => {
+            let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
+            let source_path = get_str_param(params, &["sourcePath", "source_path"])?;
+            let chunks = cc_switch_core::stream_session_messages(provider_id, source_path)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(chunks)
+        }
+
+        // Web 返回 base64 字符串（桌面返回原始字节）；前端按 ImageRef.mediaType 解码
+        "get_session_image" => {
+            let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
+            let source_path = get_str_param(params, &["sourcePath", "source_path"])?;
+            let image = params.get("image").cloned().unwrap_or(Value::Null);
+            let base64_data = cc_switch_core::get_session_image(provider_id, source_path, image)
+                .await
+                .map_err(RpcError::app_error)?;
+            Ok(serde_json::json!(base64_data))
+        }
+
+        "get_session_block_content" => {
+            let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
+            let source_path = get_str_param(params, &["sourcePath", "source_path"])?;
+            let content_ref = params.get("contentRef").cloned().unwrap_or(Value::Null);
+            let offset = get_optional_u32_param(params, &["offset"])?;
+            let limit = get_optional_u32_param(params, &["limit"])?;
+            let content = cc_switch_core::get_session_block_content(
+                provider_id,
+                source_path,
+                content_ref,
+                offset,
+                limit,
+            )
+            .await
+            .map_err(RpcError::app_error)?;
+            Ok(content)
         }
 
         // Misc commands

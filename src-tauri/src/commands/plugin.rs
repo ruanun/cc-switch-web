@@ -1,8 +1,7 @@
-#![allow(non_snake_case)]
-
 use crate::config::ConfigStatus;
+use crate::error::AppError;
 
-/// Claude 插件：获取 ~/.claude/config.json 状态
+/// Claude 插件：获取 ~/.claude/config.json 状态（fork 保留：Web RPC 依赖）
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn get_claude_plugin_status() -> Result<ConfigStatus, String> {
     crate::claude_plugin::claude_config_status()
@@ -21,21 +20,22 @@ pub async fn read_claude_plugin_config() -> Result<Option<String>, String> {
 
 /// Claude 插件：写入/清除固定配置
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn apply_claude_plugin_config(official: bool) -> Result<bool, String> {
+pub async fn apply_claude_plugin_config(official: bool) -> Result<bool, AppError> {
     if official {
-        crate::claude_plugin::clear_claude_config().map_err(|e| e.to_string())
+        crate::claude_plugin::clear_claude_config()
     } else {
-        crate::claude_plugin::write_claude_config().map_err(|e| e.to_string())
+        crate::claude_plugin::write_claude_config()
     }
 }
 
-/// Claude 插件：检测是否已写入目标配置
+/// Claude 插件：检测是否已写入目标配置（fork 保留：Web RPC 依赖）
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn is_claude_plugin_applied() -> Result<bool, String> {
     crate::claude_plugin::is_claude_config_applied().map_err(|e| e.to_string())
 }
 
 /// Claude Code：跳过初次安装确认（写入 ~/.claude.json 的 hasCompletedOnboarding=true）
+/// fork 保留 String 错误类型：Web RPC（crates/core）依赖该签名。
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn apply_claude_onboarding_skip() -> Result<bool, String> {
     crate::claude_mcp::set_has_completed_onboarding().map_err(|e| e.to_string())
