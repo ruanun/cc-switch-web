@@ -262,6 +262,8 @@ fn run_sync_steps(db: &Database, steps: &[SyncStep]) -> SessionSyncResult {
 
 pub(crate) fn notify_sync_result(result: &SessionSyncResult) {
     if result.imported > 0 {
+        #[cfg(test)]
+        crate::test_support::usage_notify::note_dispatch();
         crate::usage_events::notify_log_recorded();
     }
 }
@@ -289,8 +291,13 @@ pub async fn run_periodic_session_usage_sync(db: std::sync::Arc<Database>) {
 
     async fn run_sync(db: std::sync::Arc<Database>, backfill: bool) {
         let _guard = session_sync_mutex().lock().await;
-        let task =
-            tokio::task::spawn_blocking(move || session_usage_sync_once(&db, backfill));
+        let task = tokio::task::spawn_blocking(move || {
+            let result = session_usage_sync_once(&db, backfill);
+            // 仅在低频后台定时同步与启动回填结束后回收 SQLite 页缓存，
+            // 不影响前台用量页高频自动刷新的热缓存。
+            db.shrink_memory();
+            result
+        });
         match task.await {
             Ok(result) if !result.errors.is_empty() => {
                 log::warn!(
@@ -1892,14 +1899,14 @@ mod tests {
 
     #[test]
     fn sync_result_notification_is_coalesced_to_one_call() {
-        crate::usage_events::take_test_notify_count();
+        crate::test_support::usage_notify::take();
         notify_sync_result(&SessionSyncResult::default());
         let result = SessionSyncResult {
             imported: 25,
             ..SessionSyncResult::default()
         };
         notify_sync_result(&result);
-        assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+        assert_eq!(crate::test_support::usage_notify::take(), 1);
     }
 
     #[test]

@@ -1,14 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customIconsApi } from "@/lib/api/customIcons";
+import { isWebMode } from "@/lib/webMode";
 
 export const customIconKeys = {
   all: ["customIcons"] as const,
 };
 
+// get_custom_icons 未在 Web dispatch 注册（读写本机图标库）；Web 下「我的图标」区留空
 export function useCustomIconsQuery() {
   return useQuery({
     queryKey: customIconKeys.all,
     queryFn: () => customIconsApi.list(),
+    enabled: !isWebMode(),
   });
 }
 

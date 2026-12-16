@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { promptsApi, type AppId } from "@/lib/api";
+import { isWebMode } from "@/lib/webMode";
 
 /**
  * 提示词查询的 key。提示词页自己的列表走 usePromptActions；写完后 invalidate
@@ -11,10 +12,13 @@ export const promptKeys = {
   location: (app: AppId) => ["prompts", "location", app] as const,
 };
 
+// get_prompt_file_location 未在 Web dispatch 注册（读本机文件路径）；
+// Web 下消费方回退到按应用推导的文件名（见 usePromptPageCommon）
 export function usePromptFileLocationQuery(app: AppId) {
   return useQuery({
     queryKey: promptKeys.location(app),
     queryFn: () => promptsApi.getFileLocation(app),
     staleTime: 30_000,
+    enabled: !isWebMode(),
   });
 }

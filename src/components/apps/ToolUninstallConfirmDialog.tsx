@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 import { settingsApi } from "@/lib/api";
+import { isWebMode } from "@/lib/webMode";
 import type {
   ToolUninstallCandidate,
   ToolUninstallPlan,
@@ -55,6 +56,8 @@ export function ToolUninstallConfirmDialog({
     setCandidates(null);
     setError(null);
     setSelectedPath(null);
+    // prepare_tool_uninstall 探测本机安装位置；Web 部署不触达（入口已在 AppsPage 隐藏）。
+    if (isWebMode()) return;
     void settingsApi.prepareToolUninstall(tool, wslShellByTool).then(
       (result) => {
         if (cancelled) return;

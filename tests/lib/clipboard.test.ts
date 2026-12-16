@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeMock = vi.fn();
 const isLinuxMock = vi.fn(() => false);
+const hasTauriIpcMock = vi.fn(() => true);
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
@@ -10,6 +11,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@/lib/platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/platform")>()),
   isLinux: () => isLinuxMock(),
+}));
+
+vi.mock("@/lib/webMode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/webMode")>()),
+  hasTauriIpc: () => hasTauriIpcMock(),
 }));
 
 import { copyText } from "@/lib/clipboard";
@@ -21,6 +27,7 @@ beforeEach(() => {
   invokeMock.mockReset().mockResolvedValue(true);
   writeTextMock.mockReset().mockResolvedValue(undefined);
   isLinuxMock.mockReset().mockReturnValue(false);
+  hasTauriIpcMock.mockReset().mockReturnValue(true);
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: writeTextMock },
@@ -56,6 +63,21 @@ describe("copyText", () => {
     expect(invokeMock).toHaveBeenCalledWith("copy_text_to_clipboard", {
       text: "code",
     });
+  });
+
+  it("uses only the web clipboard when no Tauri IPC is present", async () => {
+    hasTauriIpcMock.mockReturnValue(false);
+    isLinuxMock.mockReturnValue(false);
+    await copyText("hello");
+    expect(writeTextMock).toHaveBeenCalledWith("hello");
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to the native command in the browser when the web clipboard fails", async () => {
+    hasTauriIpcMock.mockReturnValue(false);
+    writeTextMock.mockRejectedValue(new Error("denied"));
+    await expect(copyText("hello")).rejects.toThrow("denied");
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("throws when both paths fail", async () => {

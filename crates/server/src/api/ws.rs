@@ -106,7 +106,11 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServerState>) {
                         }
                     }
                 }
-                Err(_) => break,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                // 事件洪峰导致落后时只丢弃旧事件，不断开连接（保持订阅继续收新事件）
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                    tracing::warn!("ws event receiver lagged, skipped {missed} events");
+                }
             }
         }
     });
@@ -152,11 +156,15 @@ async fn handle_message(
     // System commands
     let response = match request.method.as_str() {
         "event.subscribe" => {
-            let event = request
+            let Some(event) = request
                 .params
                 .get("event")
                 .and_then(|v| v.as_str())
-                .unwrap_or("");
+                .filter(|name| !name.is_empty())
+            else {
+                let err = RpcResponse::error(Some(id), RpcError::invalid_params("missing 'event' field"));
+                return Some(serde_json::to_string(&err).unwrap());
+            };
             if let Ok(mut subs) = subscriptions.lock() {
                 subs.insert(event.to_string());
             }

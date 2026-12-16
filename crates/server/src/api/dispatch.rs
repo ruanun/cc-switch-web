@@ -327,6 +327,7 @@ rpc_business_methods!(
     "sync_session_index",
     "clear_session_index",
     "get_unreadable_providers",
+    "get_provider_editor_view",
     "get_unreadable_mcp_servers",
     "get_opencode_default_model",
     "set_opencode_default_model",
@@ -422,6 +423,159 @@ fn get_optional_u32_param(params: &Value, keys: &[&str]) -> Result<Option<u32>, 
     }
 
     Ok(None)
+}
+
+/// 与桌面 commands/failover.rs::require_failover_app 一致：只有带本地代理数据面的
+/// 应用支持故障转移。
+fn require_failover_app(app: &cc_switch_core::CoreAppType) -> Result<(), RpcError> {
+    if !app.spec().local_proxy {
+        return Err(RpcError::app_error(format!(
+            "{} 不支持故障转移",
+            app.as_str()
+        )));
+    }
+    Ok(())
+}
+
+/// 桌面 `proxy::provider_router::provider_supports_failover` 的 Web 侧镜像：
+/// Codex Official 账号卡、Agy 只能直连的卡（官方登录 / 没填 Key / 自定义 CA）不参与
+/// 故障转移。桌面 helper 是 pub(crate)，crates 侧拿不到；桌面判定改动时需两处同步。
+fn provider_supports_failover(
+    app: &cc_switch_core::CoreAppType,
+    provider: &cc_switch_core::CoreProvider,
+) -> bool {
+    match app {
+        cc_switch_core::CoreAppType::Codex => !is_codex_official_provider(provider),
+        cc_switch_core::CoreAppType::Agy => agy_card_can_route(provider),
+        _ => true,
+    }
+}
+
+/// 桌面 `proxy::providers/codex.rs::is_codex_official_provider` 的 Web 侧镜像，判定
+/// 顺序一一对应。省略的只有「TOML config 里显式第三方上游」检测：桌面在那条分支里
+/// 会把 official 类别但显式指到第三方的卡判回第三方（可入队），这里统一按官方类别
+/// 处理（偏保守，方向安全）。
+fn is_codex_official_provider(provider: &cc_switch_core::CoreProvider) -> bool {
+    // 与 database::CODEX_OFFICIAL_PROVIDER_ID 同值（pub(crate)，crates 侧拿不到）
+    let is_fixed_official_id = provider.id == "codex-official";
+    if is_fixed_official_id && provider.has_official_category() {
+        return true;
+    }
+
+    let has_auth_object = provider
+        .settings_config
+        .get("auth")
+        .is_some_and(serde_json::Value::is_object);
+    let has_valid_config_shape = provider
+        .settings_config
+        .get("config")
+        .is_none_or(|config| config.is_null() || config.is_string());
+    if !has_auth_object || !has_valid_config_shape {
+        return false;
+    }
+
+    let has_managed_account = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.managed_account_id_for("codex_oauth"))
+        .is_some_and(|account_id| !account_id.trim().is_empty());
+    if has_managed_account {
+        return true;
+    }
+
+    let has_stored_api_key = provider
+        .settings_config
+        .get("auth")
+        .and_then(|auth| auth.get("OPENAI_API_KEY"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|key| !key.trim().is_empty());
+    if has_stored_api_key {
+        return false;
+    }
+
+    is_fixed_official_id || provider.has_official_category()
+}
+
+/// 桌面 `services::provider::agy_direct::can_route` 的 Web 侧镜像：官方登录卡、
+/// 没填 Key（投影为空）、用了自定义 CA 的卡只能直连，当不了路由也进不了队列。
+fn agy_card_can_route(provider: &cc_switch_core::CoreProvider) -> bool {
+    use cc_switch_core::live::project::agy::AgyProjection;
+    let official = provider.has_official_category()
+        || provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.partner_promotion_key.as_deref())
+            == Some("google-official");
+    let projection = AgyProjection::of(&provider.settings_config, official);
+    !official && !projection.is_login() && !projection.exclusive.contains_key("caCertPath")
+}
+
+/// 桌面 `commands/failover.rs::require_failover_provider` 的 Web 侧镜像：存在性 +
+/// 支持故障转移 + Agy 卡与当前路由那家同协议。
+fn require_failover_provider(
+    db: &cc_switch_core::Database,
+    app: &cc_switch_core::CoreAppType,
+    provider_id: &str,
+) -> Result<cc_switch_core::CoreProvider, RpcError> {
+    let provider = db
+        .get_provider_by_id(provider_id, app)
+        .map_err(|e| RpcError::app_error(e.to_string()))?
+        .ok_or_else(|| RpcError::app_error(format!("供应商不存在: {provider_id}")))?;
+    if !provider_supports_failover(app, &provider) {
+        return Err(RpcError::app_error(match app {
+            cc_switch_core::CoreAppType::Agy => {
+                "这张卡只能直连（官方订阅、没填 Key 或用了自定义 CA 证书），不能加入故障转移队列"
+                    .to_string()
+            }
+            _ => "Codex Official 账号卡不支持自动故障转移".to_string(),
+        }));
+    }
+    // Antigravity 的队列只收和路由那家同协议的卡（选家时也会跳过，防止之后换了路由留下的）。
+    if *app == cc_switch_core::CoreAppType::Agy {
+        let route = cc_switch_core::mode::current::provider_for(
+            db,
+            app,
+            cc_switch_core::mode::current::Purpose::InUse,
+        )
+        .map_err(|e| RpcError::app_error(e.to_string()))?
+        .filter(|id| id != provider_id)
+        .and_then(|id| db.get_provider_by_id(&id, app).ok().flatten())
+        .filter(agy_card_can_route);
+        if route.is_some_and(|route| {
+            cc_switch_core::live::project::agy::row_wire_protocol(&route.settings_config)
+                != cc_switch_core::live::project::agy::row_wire_protocol(&provider.settings_config)
+        }) {
+            return Err(RpcError::app_error(
+                "这张卡的协议和路由那家不同：Antigravity 一个网关只能用一种协议，不能加入故障转移队列"
+                    .to_string(),
+            ));
+        }
+    }
+    Ok(provider)
+}
+
+/// 桌面 get_failover_queue 的可用性过滤（failover.rs:168-183 语义）：Codex / Agy 的
+/// 队列里，读不出来或不支持故障转移的行直接滤掉。`FailoverQueueItem` 类型未从
+/// cc-switch 导出，调用点用类型推导持有队列，过滤逻辑就地内联。
+macro_rules! filter_failover_queue {
+    ($state:expr, $app:expr, $queue:expr) => {{
+        if matches!(
+            $app,
+            cc_switch_core::CoreAppType::Codex | cc_switch_core::CoreAppType::Agy
+        ) {
+            let providers = $state
+                .db
+                .get_provider_rows($app)
+                .map_err(RpcError::app_error)?;
+            $queue.retain(|item| {
+                providers
+                    .get(&item.provider_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|provider| provider_supports_failover($app, provider))
+            });
+        }
+    }};
 }
 
 /// Dispatch a command to the appropriate handler
@@ -652,11 +806,38 @@ pub async fn dispatch_command(
                 .get("modelsUrl")
                 .or_else(|| params.get("models_url"))
                 .and_then(|v| v.as_str());
+            // v4 扩展参数：自定义 UA / API 格式 / 附加请求头 / 保留非对话模型。
+            // include_non_chat_models 与桌面命令一致默认 false（unwrap_or(false)）。
+            let custom_user_agent = params
+                .get("customUserAgent")
+                .or_else(|| params.get("custom_user_agent"))
+                .and_then(|v| v.as_str());
+            let api_format = params
+                .get("apiFormat")
+                .or_else(|| params.get("api_format"))
+                .and_then(|v| v.as_str());
+            let request_headers = params
+                .get("requestHeaders")
+                .or_else(|| params.get("request_headers"))
+                .and_then(|v| v.as_object());
+            let include_non_chat_models = params
+                .get("includeNonChatModels")
+                .or_else(|| params.get("include_non_chat_models"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
 
-            let models =
-                cc_switch_core::fetch_models_for_config(base_url, api_key, is_full_url, models_url)
-                    .await
-                    .map_err(RpcError::app_error)?;
+            let models = cc_switch_core::fetch_models_for_config(
+                base_url,
+                api_key,
+                is_full_url,
+                models_url,
+                custom_user_agent,
+                api_format,
+                request_headers,
+                include_non_chat_models,
+            )
+            .await
+            .map_err(RpcError::app_error)?;
 
             serde_json::to_value(models).map_err(|e| RpcError::internal_error(e.to_string()))
         }
@@ -1516,6 +1697,7 @@ pub async fn dispatch_command(
                 || takeover.gemini
                 || takeover.grokbuild
                 || takeover.claude_desktop
+                || takeover.agy
             {
                 return Err(RpcError::app_error(
                     "仍有应用处于代理接管状态，请先在设置中关闭对应应用接管后再停止本地路由。"
@@ -1780,12 +1962,16 @@ pub async fn dispatch_command(
 
         "get_failover_queue" => {
             let app = get_app_type_param(params, &["appType", "app_type"])?;
+            // 与桌面一致：只有带本地代理数据面的应用支持故障转移
+            require_failover_app(&app)?;
 
-            let queue = core
+            let mut queue = core
                 .app_state()
                 .db
                 .get_failover_queue(&app)
                 .map_err(RpcError::app_error)?;
+            // 与桌面一致：Codex / Agy 队列过滤掉读不出来或不支持故障转移的行
+            filter_failover_queue!(core.app_state(), &app, queue);
 
             serde_json::to_value(queue).map_err(|e| RpcError::internal_error(e.to_string()))
         }
@@ -1806,6 +1992,9 @@ pub async fn dispatch_command(
         "add_to_failover_queue" => {
             let app = get_app_type_param(params, &["appType", "app_type"])?;
             let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
+            // 与桌面一致：应用校验 + 供应商存在性 / 支持故障转移 / agy 同协议
+            require_failover_app(&app)?;
+            require_failover_provider(&core.app_state().db, &app, provider_id)?;
 
             core.app_state()
                 .db
@@ -1818,6 +2007,8 @@ pub async fn dispatch_command(
         "remove_from_failover_queue" => {
             let app = get_app_type_param(params, &["appType", "app_type"])?;
             let provider_id = get_str_param(params, &["providerId", "provider_id"])?;
+            // 与桌面一致：只有带本地代理数据面的应用支持故障转移
+            require_failover_app(&app)?;
 
             core.app_state()
                 .db
@@ -1829,6 +2020,8 @@ pub async fn dispatch_command(
 
         "get_auto_failover_enabled" => {
             let app = get_app_type_param(params, &["appType", "app_type"])?;
+            // 与桌面一致：只有带本地代理数据面的应用支持故障转移
+            require_failover_app(&app)?;
 
             let enabled = core
                 .app_state()
@@ -1860,26 +2053,36 @@ pub async fn dispatch_command(
                 ));
             }
 
-            // 队列为空时把当前供应商自动加入作为 P1，避免"必须先加队列才能开启"的死锁
+            // 队列为空时把「正在使用」的供应商自动加入作为 P1，避免"必须先加队列才能开启"的死锁
             let mut auto_added_provider_id: Option<String> = None;
             let p1_provider_id = if enabled {
+                // 与桌面一致：先过滤掉队列里不支持故障转移的行
+                // （Codex Official 账号卡、Agy 直连卡），再判断空队列
                 let mut queue = core
                     .app_state()
                     .db
                     .get_failover_queue(&app)
                     .map_err(RpcError::app_error)?;
+                filter_failover_queue!(core.app_state(), &app, queue);
 
                 if queue.is_empty() {
-                    let current_id = core
-                        .app_state()
-                        .db
-                        .get_current_provider(&app)
-                        .map_err(RpcError::app_error)?
-                        .ok_or_else(|| {
-                            RpcError::app_error(
-                                "故障转移队列为空，且未设置当前供应商，无法开启故障转移",
-                            )
-                        })?;
+                    // 与桌面一致：自动补位用「正在使用」的那家（路由指针优先），
+                    // 不是直连指针
+                    let current_id = cc_switch_core::mode::current::provider_for(
+                        &core.app_state().db,
+                        &app,
+                        cc_switch_core::mode::current::Purpose::InUse,
+                    )
+                    .map_err(|e| RpcError::app_error(e.to_string()))?
+                    .ok_or_else(|| {
+                        RpcError::app_error(
+                            "故障转移队列为空，且未设置当前供应商，无法开启故障转移",
+                        )
+                    })?;
+
+                    // 与桌面 require_failover_provider 一致：存在性 + 支持故障转移
+                    // + Agy 卡与路由同协议
+                    require_failover_provider(&core.app_state().db, &app, &current_id)?;
 
                     core.app_state()
                         .db
@@ -1892,6 +2095,7 @@ pub async fn dispatch_command(
                         .db
                         .get_failover_queue(&app)
                         .map_err(RpcError::app_error)?;
+                    filter_failover_queue!(core.app_state(), &app, queue);
                 }
 
                 Some(
@@ -1903,6 +2107,20 @@ pub async fn dispatch_command(
             } else {
                 None
             };
+
+            // 与桌面 switch_route_for_failover_locked 一致：聚合（Stack）模式不做
+            // 故障转移，直接拒绝，而不是把 P1 静默加进 Stack 名单。
+            if enabled && cc_switch_core::mode::current::is_proxy(&app) {
+                let store = cc_switch_core::live::engine::DeviceStore::for_device();
+                let stack = cc_switch_core::mode::state::stack(&store, app.as_str())
+                    .map_err(|e| RpcError::app_error(e.to_string()))?;
+                if stack.enabled {
+                    return Err(RpcError::app_error(
+                        "聚合模式不做故障转移，请先换回路由模式 (The Aggregation mode has no failover; switch back to the routing mode first)"
+                            .to_string(),
+                    ));
+                }
+            }
 
             // 与桌面一致：先切到 P1，成功后才写入 auto_failover_enabled=true，
             // 避免 P1 不可切换时留下"开关已开但目标未切"的脏状态。
@@ -2083,7 +2301,13 @@ pub async fn dispatch_command(
                 .get("app")
                 .and_then(|v| v.as_str())
                 .unwrap_or("claude");
-            let status = cc_switch_core::get_config_status(app).map_err(RpcError::app_error)?;
+            // WorkBuddy 前端附带 workbuddyEdition（"global" | "cn"），门面按版本解析目录
+            let workbuddy_edition = get_optional_str_param(
+                params,
+                &["workbuddyEdition", "workbuddy_edition"],
+            )?;
+            let status = cc_switch_core::get_config_status(app, workbuddy_edition)
+                .map_err(RpcError::app_error)?;
             serde_json::to_value(status).map_err(|e| RpcError::internal_error(e.to_string()))
         }
 
@@ -3271,6 +3495,7 @@ pub async fn dispatch_command(
                 .ok_or_else(|| RpcError::invalid_params("missing 'enabled' field"))?;
 
             let ok = cc_switch_core::set_mcp_enabled(core, app, id, enabled)
+                .await
                 .map_err(RpcError::app_error)?;
 
             Ok(serde_json::json!(ok))
@@ -3319,6 +3544,7 @@ pub async fn dispatch_command(
                 .ok_or_else(|| RpcError::invalid_params("missing 'enabled' field"))?;
 
             cc_switch_core::toggle_mcp_app(core, server_id, app, enabled)
+                .await
                 .map_err(RpcError::app_error)?;
 
             Ok(Value::Null)
@@ -3857,6 +4083,41 @@ pub async fn dispatch_command(
             let entries = cc_switch_core::get_unreadable_providers(core, app)
                 .map_err(RpcError::app_error)?;
             Ok(entries)
+        }
+
+        // 供应商编辑器底部 JSON 的显示内容：纯投影计算（读库 + 拼 settings_config），
+        // 桌面命令也无本机探测，Web 直接注册（与 get_unreadable_providers 同源）
+        "get_provider_editor_view" => {
+            let app = get_str_param(params, &["app"])?;
+            let settings_config = params
+                .get("settingsConfig")
+                .or_else(|| params.get("settings_config"))
+                .ok_or_else(|| RpcError::invalid_params("missing 'settingsConfig' field"))?;
+            if !settings_config.is_object() {
+                return Err(RpcError::invalid_params(
+                    "'settingsConfig' must be an object",
+                ));
+            }
+            let category = get_optional_str_param(params, &["category"])?;
+            let provider_id = get_optional_str_param(params, &["providerId", "provider_id"])?;
+            let meta = match params.get("meta") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(
+                    serde_json::from_value::<cc_switch_core::ProviderMeta>(v.clone()).map_err(
+                        |e| RpcError::invalid_params(format!("invalid 'meta': {e}")),
+                    )?,
+                ),
+            };
+            let view = cc_switch_core::get_provider_editor_view(
+                core,
+                app,
+                settings_config,
+                category,
+                provider_id,
+                meta.as_ref(),
+            )
+            .map_err(RpcError::app_error)?;
+            Ok(view)
         }
 
         "get_unreadable_mcp_servers" => {

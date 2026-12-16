@@ -68,9 +68,10 @@ mod workspace;
 #[cfg(feature = "desktop")]
 mod zcode;
 
-#[cfg(test)]
+// 两者都依赖 tauri（Manager / mock_builder）与 desktop-only 命令；headless 测试不编译
+#[cfg(all(test, feature = "desktop"))]
 mod provider_concurrency_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod startup_tests;
 
 #[cfg(feature = "desktop")]

@@ -785,6 +785,8 @@ export interface AdditiveInput {
   kimiCurrentId?: string | null;
   /** WorkBuddy 官方登录卡：已收录账号、当前登录、是否在运行 */
   workbuddyOfficial?: WorkBuddyOfficialState;
+  /** Web 部署：WorkBuddy 官方卡「添加」整体禁用（workbuddy_account_* 未在 Web 注册） */
+  webMode?: boolean;
   /** CodeBuddy：官方登录卡绑定账号的状态（授权中心收录的账号 + CodeBuddy 现在登着的号） */
   codebuddyAccounts?: CodebuddyAccountsState;
   /** Qoder：settings.json 的 `model.name` 所属的卡（`auto` 时是当前登录账号的官方卡）。 */
@@ -1185,8 +1187,12 @@ function workbuddyOfficialCard(
           key: "add",
           label: t("providerCard.action.add"),
           onClick: () => input.actions.switchAccount?.(p),
-          disabledReason:
-            otherEdition && boundEdition
+          // workbuddy_account_* 未在 Web dispatch 注册：Web 下「添加」会真实改服务器
+          // 默认账号（auth_set_default_account 已注册），半可用流程必须整体挡住。
+          // webMode 由调用方传入（presentation 保持纯函数，测试环境读不到运行时）。
+          disabledReason: input.webMode
+            ? t("common.desktopOnly")
+            : otherEdition && boundEdition
               ? t("workbuddy.official.otherEditionHint", {
                   app: workbuddyAppName(boundEdition),
                 })

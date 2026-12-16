@@ -4,8 +4,9 @@ import App from "./App";
 import { DatabaseUpgrade } from "./components/DatabaseUpgrade";
 import { UpdateProvider } from "./contexts/UpdateContext";
 import { AuthProvider } from "./contexts/AuthContext";
+import { AuthGate } from "./contexts/AuthGate";
 import "./index.css";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MotionConfig } from "framer-motion";
@@ -45,6 +46,22 @@ try {
   }
 } catch {
   // 忽略平台检测失败
+}
+
+/**
+ * 启动语言同步：首屏语言来自 localStorage 缓存，拿到后端保存的语言后再校正一次。
+ * 必须挂在 AuthGate 内部——只有认证放行后才挂载，未登录的浏览器不会打这条 settings 查询
+ * （与 useSettingsQuery 共用 ["settings"] 缓存，进设置页不会重复拉取）。
+ */
+function StartupLanguageSync() {
+  const queryClient = useQueryClient();
+  React.useEffect(() => {
+    void queryClient
+      .fetchQuery({ queryKey: ["settings"], queryFn: () => settingsApi.get() })
+      .then((settings) => syncLanguageFromSettings(settings.language))
+      .catch((error) => reportFrontendError("startup_language_sync", error));
+  }, [queryClient]);
+  return null;
 }
 
 async function bootstrap() {
@@ -99,29 +116,25 @@ async function bootstrap() {
   initializeWindowActivity();
   initializeInputModality();
 
-  // 首屏语言来自 localStorage 缓存；拿到后端保存的语言后再校正一次。
-  // 与 useSettingsQuery 共用 ["settings"] 缓存，进设置页不会重复拉取。
-  void queryClient
-    .fetchQuery({ queryKey: ["settings"], queryFn: () => settingsApi.get() })
-    .then((settings) => syncLanguageFromSettings(settings.language))
-    .catch((error) => reportFrontendError("startup_language_sync", error));
-
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <FrontendErrorBoundary>
         <QueryClientProvider client={queryClient}>
           <ThemeProvider defaultTheme="system" storageKey="cc-switch-theme">
             <AuthProvider>
-            <UpdateProvider>
-              {/* 系统开了「减少动态效果」时，framer-motion 的位移动画一律跳过 */}
-              <MotionConfig reducedMotion="user">
-                {/* 全局悬停提示：移上去立即出现（HoverTip） */}
-                <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-                  <App />
-                </TooltipProvider>
-              </MotionConfig>
-              <Toaster />
-            </UpdateProvider>
+              <AuthGate>
+                <StartupLanguageSync />
+                <UpdateProvider>
+                  {/* 系统开了「减少动态效果」时，framer-motion 的位移动画一律跳过 */}
+                  <MotionConfig reducedMotion="user">
+                    {/* 全局悬停提示：移上去立即出现（HoverTip） */}
+                    <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+                      <App />
+                    </TooltipProvider>
+                  </MotionConfig>
+                  <Toaster />
+                </UpdateProvider>
+              </AuthGate>
             </AuthProvider>
           </ThemeProvider>
         </QueryClientProvider>

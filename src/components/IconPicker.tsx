@@ -12,6 +12,7 @@ import { ProviderIconBox } from "./ProviderIconBox";
 import { iconList } from "@/icons/extracted";
 import { searchIcons, getIconMetadata } from "@/icons/extracted/metadata";
 import { cn } from "@/lib/utils";
+import { isWebMode } from "@/lib/webMode";
 import { toast } from "@/lib/toast";
 import type { CustomIconEntry } from "@/lib/api/customIcons";
 import {
@@ -76,6 +77,9 @@ export const IconPicker: React.FC<IconPickerProps> = ({
   const addIcon = useAddCustomIconMutation();
   const renameIcon = useRenameCustomIconMutation();
   const deleteIcon = useDeleteCustomIconMutation();
+  // get/add/rename/delete_custom_icon 未在 Web dispatch 注册（读写本机图标库）；
+  // Web 下「我的图标」只读留空，上传/收藏入口给出桌面专属提示
+  const webMode = isWebMode();
 
   // 关掉选择器也让处理中的上传作废：重新打开是一个新实例、新序号，管不到旧上传
   useEffect(
@@ -84,6 +88,9 @@ export const IconPicker: React.FC<IconPickerProps> = ({
     },
     [],
   );
+
+  const desktopOnlyNotice = () =>
+    toast.info(t("common.desktopOnly", { defaultValue: "该操作仅桌面版可用" }));
 
   const select = (icon: string) => {
     selectionSeqRef.current += 1;
@@ -119,8 +126,20 @@ export const IconPicker: React.FC<IconPickerProps> = ({
     }
   };
 
+  const handleUploadClick = () => {
+    if (webMode) {
+      desktopOnlyNotice();
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
   const handleNameConfirm = async (name: string) => {
     if (!nameDialog) return;
+    if (webMode) {
+      desktopOnlyNotice();
+      return;
+    }
     try {
       if (nameDialog.mode === "rename") {
         await renameIcon.mutateAsync({ id: nameDialog.id, name });
@@ -142,6 +161,10 @@ export const IconPicker: React.FC<IconPickerProps> = ({
 
   const handleDeleteConfirm = async () => {
     if (!deleting) return;
+    if (webMode) {
+      desktopOnlyNotice();
+      return;
+    }
     try {
       await deleteIcon.mutateAsync(deleting.id);
       setDeleting(null);
@@ -251,7 +274,7 @@ export const IconPicker: React.FC<IconPickerProps> = ({
             <button
               type="button"
               disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={handleUploadClick}
               className={cn(
                 "flex w-full flex-col items-center gap-1 p-3 rounded-lg",
                 "border-2 border-dashed border-border text-fg-2 transition-colors",
@@ -294,16 +317,17 @@ export const IconPicker: React.FC<IconPickerProps> = ({
                 </span>
               </button>
               <div className="absolute right-1 top-1 flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                {tileAction(
-                  t("iconPicker.saveToLibrary"),
-                  <BookmarkPlus className="h-3.5 w-3.5" />,
-                  () =>
-                    setNameDialog({
-                      mode: "saveCurrent",
-                      data: currentUnsaved,
-                      initialName: defaultName,
-                    }),
-                )}
+                {!webMode &&
+                  tileAction(
+                    t("iconPicker.saveToLibrary"),
+                    <BookmarkPlus className="h-3.5 w-3.5" />,
+                    () =>
+                      setNameDialog({
+                        mode: "saveCurrent",
+                        data: currentUnsaved,
+                        initialName: defaultName,
+                      }),
+                  )}
               </div>
             </div>
           )}

@@ -61,6 +61,12 @@ export function useWorkBuddySwitch() {
       edition: WorkBuddyEdition = "cn",
     ) => {
       if (busy.current) return;
+      // workbuddy_account_* 未在 Web dispatch 注册（供应商列表的官方卡在 Web 已整体
+      // 禁用，见 presentation 的 workbuddyOfficialCard）；这里兜底挡住直调路径
+      if (isWebMode()) {
+        toast.error(t("common.desktopOnly"));
+        return;
+      }
       busy.current = true;
       const appName = workbuddyAppName(edition);
       const state = await authApi.workbuddyAccountLiveState().catch(() => null);
@@ -106,13 +112,18 @@ export function useWorkBuddySwitch() {
                 app: appName,
               })
             : t("authCenter.workbuddy.openApp");
+        // workbuddy_account_open_app 只在桌面有意义：Web 不渲染「打开 WorkBuddy」action
         toast.success(switchedMessage, {
           duration: 8000,
           closeButton: true,
-          action: {
-            label: openLabel,
-            onClick: () => void openWorkBuddyApp(edition),
-          },
+          ...(isWebMode()
+            ? {}
+            : {
+                action: {
+                  label: openLabel,
+                  onClick: () => void openWorkBuddyApp(edition),
+                },
+              }),
         });
       } catch (error) {
         toast.error(t("workbuddy.official.switchFailed"), {

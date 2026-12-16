@@ -101,6 +101,8 @@ impl Database {
                     );
                     // 归档触发了表结构变化，前端 30 天前的统计可能跟着变，
                     // 通知一次让 UsageDashboard 重拉数据
+                    #[cfg(test)]
+                    crate::test_support::usage_notify::note_dispatch();
                     crate::usage_events::notify_log_recorded();
                 }
                 Ok(deleted)

@@ -34,17 +34,20 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
   const { t } = useTranslation();
   const display = useQuotaDisplay();
   const queryClient = useQueryClient();
-  // 和授权中心共用同一份账号状态缓存：default_account_id 就是 agy 现在登着的号
-  const { data: authStatus } = useQuery(agyAuthStatusQuery);
+  // agy 账号域是桌面专属（agy_* 未在 Web dispatch 注册）；授权中心在 Web 已整组隐藏
+  const webMode = isWebMode();
+  // 和授权中心共用同一份账号状态缓存：default_account_id 就是 agy 现在登着的号。
+  // Web 下这个组件整组不渲染（见下方 return null），登录状态查询也不启用。
+  const { data: authStatus } = useQuery({
+    ...agyAuthStatusQuery,
+    enabled: !webMode,
+  });
   useEffect(
     () =>
       subscribeWindowFocus(() => void syncAgyLoginOnWindowFocus(queryClient)),
     [queryClient],
   );
-  // agy 账号域是桌面专属（agy_* 未在 Web dispatch 注册）；授权中心在 Web 已整组隐藏
-  if (isWebMode()) return null;
-  const notCurrent =
-    authStatus != null && authStatus.default_account_id !== accountId;
+  // Rules of hooks：额度查询（内部已带 isWebMode 门控）必须在守卫 return null 之前调用
   const {
     data: quota,
     isFetching: loading,
@@ -55,6 +58,9 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
     autoQuery: isCurrent && autoQueryInterval > 0,
     autoQueryIntervalMinutes: autoQueryInterval,
   });
+  if (webMode) return null;
+  const notCurrent =
+    authStatus != null && authStatus.default_account_id !== accountId;
 
   return (
     <SubscriptionQuotaView

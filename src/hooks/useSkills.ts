@@ -26,6 +26,7 @@ import {
   skillRepoConfigKey,
 } from "@/hooks/useSkills.helpers";
 import { readLocalCache, writeLocalCache } from "@/lib/localCache";
+import { isWebMode } from "@/lib/webMode";
 import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
 
 /**
@@ -487,6 +488,9 @@ export function useSkillRepos() {
  *
  * 只发现这一个仓库并合并进发现缓存，不重拉其它仓库（#1426）；停用的仓库
  * 直接从缓存里去掉。返回这个仓库的发现结果，读取单仓库失败时为 null。
+ *
+ * discover_repo_skills 未在 Web dispatch 注册（要下载归档到本机）：
+ * Web 下 add_skill_repo 照写（已注册），跳过仓库发现这一步。
  */
 export function useAddSkillRepo() {
   const queryClient = useQueryClient();
@@ -496,6 +500,7 @@ export function useAddSkillRepo() {
       // 写库后马上刷新仓库列表：勾选框读的是它，不能等下面的归档下载完
       void queryClient.invalidateQueries({ queryKey: ["skills", "repos"] });
       if (!repo.enabled) return { skills: [], failures: [] };
+      if (isWebMode()) return null;
       try {
         const result = await skillsApi.discoverRepo(repo.owner, repo.name);
         if (!repo.branch || repo.branch.toUpperCase() === "HEAD") {

@@ -24,6 +24,7 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { kimiOAuthApi } from "@/lib/api/kimiOAuth";
+import { isWebMode } from "@/lib/webMode";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useProvidersQuery } from "@/lib/query/queries";
@@ -276,6 +277,14 @@ export function KimiProviderForm({
 
   const handleFetchModels = useCallback(() => {
     if (isOfficial && providerId) {
+      // kimi_oauth_models 未在 Web dispatch 注册（读本机 CLI 的登录态）；Web 部署提示代替报错，
+      // 与 GeminiFormFields 的 agy 官方卡同一处理
+      if (isWebMode()) {
+        toast.info(
+          t("common.desktopOnly", { defaultValue: "该操作仅桌面版可用" }),
+        );
+        return;
+      }
       const generation = ++modelFetchGeneration.current;
       setFetchedModels([]);
       setIsFetchingModels(true);

@@ -1097,12 +1097,15 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               >
                 {t("skillsPage.moreMenu.restore")}
               </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={controlsDisabled}
-                onSelect={() => setRepoManagerOpen(true)}
-              >
-                {t("skillsPage.moreMenu.repos")}
-              </DropdownMenuItem>
+              {/* 仓库发现/管理要下载归档到本机（discover_repo_skills 未在 Web 注册），Web 不显示 */}
+              {!isWebMode() && (
+                <DropdownMenuItem
+                  disabled={controlsDisabled}
+                  onSelect={() => setRepoManagerOpen(true)}
+                >
+                  {t("skillsPage.moreMenu.repos")}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 disabled={controlsDisabled || resyncPending || nInstalled === 0}
                 onSelect={() => void handleResyncToApps()}
@@ -1464,7 +1467,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               onInstallTargetsChange={setTargets}
               installTo={installTo}
               onShowInstalled={showInstalled}
-              onOpenRepoManager={() => setRepoManagerOpen(true)}
+              onOpenRepoManager={
+                isWebMode() ? undefined : () => setRepoManagerOpen(true)
+              }
               onOpenSkillsSh={() => setView("skillssh")}
               onEnableFailures={recordEnableFailures}
             />
@@ -1484,7 +1489,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               onInstallTargetsChange={setTargets}
               installTo={installTo}
               onShowInstalled={showInstalled}
-              onOpenRepoManager={() => setRepoManagerOpen(true)}
+              onOpenRepoManager={
+                isWebMode() ? undefined : () => setRepoManagerOpen(true)
+              }
               onEnableFailures={recordEnableFailures}
               onSkillsShRefreshChange={handleSkillsShRefreshChange}
             />
@@ -1883,7 +1890,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
 
       <SkillsStorageSheet open={storageOpen} onOpenChange={setStorageOpen} />
 
-      {repoManagerOpen && (
+      {/* 仓库管理抽屉只在桌面挂载：里面的仓库发现要下载归档（Web 部署无此能力） */}
+      {!isWebMode() && repoManagerOpen && (
         <RepoManagerContainer onClose={() => setRepoManagerOpen(false)} />
       )}
     </>

@@ -36,7 +36,9 @@ pub async fn get_config_status(
         }
         AppType::Codex => {
             let auth_path = codex_config::get_codex_auth_path();
-            let exists = auth_path.exists();
+            // 采纳 upstream 语义：config 文本非空也视为已配置（auth.json 可能尚未落盘）
+            let config_text = codex_config::read_codex_config_text().unwrap_or_default();
+            let exists = auth_path.exists() || !config_text.trim().is_empty();
             let path = codex_config::get_codex_config_dir()
                 .to_string_lossy()
                 .to_string();
@@ -333,7 +335,8 @@ pub async fn reveal_app_log_file() -> Result<bool, String> {
     Ok(true)
 }
 
-#[cfg(test)]
+// 测试 desktop-only 的 get_config_dir 命令；headless 不编译。
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::get_config_dir;
     use crate::{qoder_config::QoderEdition, test_support::TestHome};

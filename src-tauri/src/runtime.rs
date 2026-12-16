@@ -24,6 +24,30 @@ pub(crate) fn block_on<F: std::future::Future>(fut: F) -> F::Output {
     }
 }
 
+/// `tauri::async_runtime::handle` 的对应物：供测试里 `handle().block_on(...)`
+/// 使用。桌面端沿用 tauri 的全局 runtime；headless 下用 OnceLock 常驻的
+/// multi-thread runtime（永不 drop，Handle 才保持有效），测试体无需改动。
+#[cfg(feature = "desktop")]
+#[allow(dead_code)]
+pub(crate) fn handle() -> tokio::runtime::Handle {
+    tauri::async_runtime::handle()
+}
+
+#[cfg(not(feature = "desktop"))]
+#[allow(dead_code)]
+pub(crate) fn handle() -> tokio::runtime::Handle {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("failed to build fallback tokio runtime")
+        })
+        .handle()
+        .clone()
+}
+
 /// 派发后台异步任务：桌面端走 tauri 的全局 runtime；headless 下优先复用当前
 /// tokio context（Web 服务器常驻 runtime），调用方不在 runtime context（如
 /// 同步刷新线程）时落到独立线程的临时 runtime，避免 `tokio::spawn` panic。

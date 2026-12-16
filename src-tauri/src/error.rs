@@ -148,7 +148,8 @@ pub fn format_skill_error(
     })
 }
 
-#[cfg(test)]
+// 断言 tauri InvokeError 的序列化契约，整个测试模块依赖 tauri；headless 不编译。
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::AppError;
     use tauri::ipc::InvokeError;

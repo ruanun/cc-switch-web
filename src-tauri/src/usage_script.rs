@@ -25,6 +25,11 @@ pub async fn execute_usage_script(
 
     // 2. 验证 base_url 的安全性（仅当提供了 base_url 时）
     // 自定义模板模式下，用户可能不使用模板变量，而是直接在脚本中写完整 URL
+    //
+    // fork 有意保留 `!base_url.is_empty()` 写法：custom 模板豁免 base_url 校验，
+    // 需支持用户在脚本里写 http 局域网地址；upstream #9829 的无条件加固未采纳
+    // （每个实际请求仍过 validate_request_url，安全边界不变）。下次同步 upstream
+    // 时请勿把这里“顺手修复”成无条件校验。
     if !base_url.is_empty() {
         validate_base_url(base_url)?;
     }

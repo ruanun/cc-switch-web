@@ -323,6 +323,8 @@ mod tests {
         (progress, events)
     }
 
+    // tauri::test 的 mock_app + 全局事件监听是 desktop-only；本模块其余测试不依赖 tauri。
+    #[cfg(feature = "desktop")]
     #[test]
     fn from_app_emits_events_listeners_receive() {
         use tauri::Listener;

@@ -7,6 +7,7 @@ import {
   copilotVscodeStatusKey,
   type CopilotVscodeSyncStatus,
 } from "@/lib/api/copilotVscode";
+import { isWebMode } from "@/lib/webMode";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
@@ -14,7 +15,9 @@ export function useCopilotVscodeSyncStatus(options: Settings["copilotVscode"]) {
   return useQuery({
     queryKey: [...copilotVscodeStatusKey, options],
     queryFn: copilotVscodeApi.status,
-    enabled: options?.enabled === true,
+    // get_copilot_vscode_sync_status 未在 Web dispatch 注册（读写本机 CLI 文件）；
+    // App 全局挂载这个 hook，Web 部署不启用
+    enabled: options?.enabled === true && !isWebMode(),
     refetchOnMount: "always",
   });
 }

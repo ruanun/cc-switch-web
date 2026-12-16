@@ -662,8 +662,11 @@ export function AppsPage() {
         subRow={workbuddyEditionSubRow}
       />
     ) : row.kind === "desktop" ? (
-      <AppRow
-        key="claude-desktop"
+      // claude-desktop 行读写本机安装/接管状态（含安装入口的安装器探测），
+      // Web 部署整行不显示
+      !isDesktopRuntime() ? null : (
+        <AppRow
+          key="claude-desktop"
         app="claude-desktop"
         name={
           <span className="truncate">{APP_DISPLAY_NAME["claude-desktop"]}</span>
@@ -700,7 +703,8 @@ export function AppsPage() {
           desktopInstallButton("claude-desktop")
         }
         visibility={visibilitySwitch("claude-desktop")}
-      />
+        />
+      )
     ) : (
       <ToolRow
         key={rowKey(row)}
@@ -843,11 +847,14 @@ export function AppsPage() {
                 >
                   {t("appsPage.sortByName")}
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => setInstallCommandsFor({ tool: "claude" })}
-                >
-                  {t("appsPage.manualCommands")}
-                </DropdownMenuItem>
+                {/* 安装命令对话框探测本机安装器，Web 部署不提供 */}
+                {!isDesktopRuntime() ? null : (
+                  <DropdownMenuItem
+                    onSelect={() => setInstallCommandsFor({ tool: "claude" })}
+                  >
+                    {t("appsPage.manualCommands")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   className="text-red-500 focus:text-red-500 dark:text-red-400 dark:focus:text-red-400"
                   onSelect={() => setUninstallCommandsFor({ tool: "claude" })}
@@ -1403,19 +1410,30 @@ function ToolRow({
       ? `${t(ENV_BADGE_CONFIG.wsl.labelKey)}${info.wsl_distro ? ` · ${info.wsl_distro}` : ""}`
       : null;
 
+  // install_commands / get_install_manager_availability 读写本机安装器和终端：
+  // Web 部署禁用安装与手动更新入口（命令行安装不适用于浏览器部署）
+  const webInstallDisabled =
+    !isDesktopRuntime() && (action === "install" || action === "manual-update");
   const actionButton = action ? (
     <Button
       variant="neutral"
       size="compact"
       onClick={
-        action === "install" || action === "manual-update"
-          ? () => onInstall(action === "manual-update")
-          : action === "update" && primaryUpdatePlan
-            ? () =>
-                tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
-            : () => void tools.handleRunToolAction([tool], action)
+        webInstallDisabled
+          ? undefined
+          : action === "install" || action === "manual-update"
+            ? () => onInstall(action === "manual-update")
+            : action === "update" && primaryUpdatePlan
+              ? () =>
+                  tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
+              : () => void tools.handleRunToolAction([tool], action)
       }
-      disabled={isVersionLoading || isBusy}
+      disabled={isVersionLoading || isBusy || webInstallDisabled}
+      title={
+        webInstallDisabled
+          ? t("common.desktopOnly", { defaultValue: "该操作仅桌面版可用" })
+          : undefined
+      }
       aria-busy={isBusy}
     >
       {isBusy && busyAction !== "uninstall" ? (
@@ -2082,14 +2100,17 @@ function ToolRow({
                   {t("appsPage.manageInstallations")}
                 </DropdownMenuItem>
               )}
-              {(canUninstall || busyAction === "uninstall") && (
-                <DropdownMenuItem
-                  onSelect={() => onUninstall(tool)}
-                  className="text-danger-text focus:text-danger-text"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("settings.toolUninstall")}
-                </DropdownMenuItem>
+              {/* prepare_tool_uninstall 探测本机安装位置，Web 部署不显示卸载入口 */}
+              {!isDesktopRuntime() && (canUninstall || busyAction === "uninstall") ? null : (
+                (canUninstall || busyAction === "uninstall") && (
+                  <DropdownMenuItem
+                    onSelect={() => onUninstall(tool)}
+                    className="text-danger-text focus:text-danger-text"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t("settings.toolUninstall")}
+                  </DropdownMenuItem>
+                )
               )}
             </DropdownMenuContent>
           </DropdownMenu>

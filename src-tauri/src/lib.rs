@@ -46,7 +46,7 @@ mod linux_rendering;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 mod linux_window_geometry;
 pub mod live;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "desktop"))]
 mod macos_tray_window;
 mod mcode_config;
 mod mcp;
@@ -428,18 +428,11 @@ pub fn import_default_config_test_hook(
     let imported = ProviderService::import_default_config(state, app_type.clone())?;
 
     if imported {
-        if state
-            .db
-            .should_auto_extract_config_snippet(app_type.as_str())?
-        {
+        if state.db.should_auto_extract_config_snippet(&app_type)? {
             match ProviderService::extract_common_config_snippet(state, app_type.clone()) {
                 Ok(snippet) if !snippet.is_empty() && snippet != "{}" => {
-                    let _ = state
-                        .db
-                        .set_config_snippet(app_type.as_str(), Some(snippet));
-                    let _ = state
-                        .db
-                        .set_config_snippet_cleared(app_type.as_str(), false);
+                    let _ = state.db.set_config_snippet(&app_type, Some(snippet));
+                    let _ = state.db.set_config_snippet_cleared(&app_type, false);
                 }
                 _ => {}
             }
@@ -451,27 +444,14 @@ pub fn import_default_config_test_hook(
     Ok(imported)
 }
 
-#[cfg(all(feature = "test-hooks", not(feature = "desktop")))]
-pub async fn get_default_cost_multiplier_test_hook(
-    state: &AppState,
-    app_type: &str,
-) -> Result<String, AppError> {
-    state.db.get_default_cost_multiplier(app_type).await
-}
-
-#[cfg(all(feature = "test-hooks", not(feature = "desktop")))]
-pub async fn set_default_cost_multiplier_test_hook(
-    state: &AppState,
-    app_type: &str,
-    value: &str,
-) -> Result<(), AppError> {
-    state.db.set_default_cost_multiplier(app_type, value).await
-}
+// v4 已移除按应用的默认成本倍率（Web dispatch 对旧 RPC 直接返回 null / no-op，
+// crates/server/src/api/dispatch.rs），get/set_default_cost_multiplier_test_hook
+// 无 backing 实现且无调用方，随之删除。
 
 #[cfg(all(feature = "test-hooks", not(feature = "desktop")))]
 pub async fn get_pricing_model_source_test_hook(
     state: &AppState,
-    app_type: &str,
+    app_type: &AppType,
 ) -> Result<String, AppError> {
     state.db.get_pricing_model_source(app_type).await
 }
@@ -479,7 +459,7 @@ pub async fn get_pricing_model_source_test_hook(
 #[cfg(all(feature = "test-hooks", not(feature = "desktop")))]
 pub async fn set_pricing_model_source_test_hook(
     state: &AppState,
-    app_type: &str,
+    app_type: &AppType,
     value: &str,
 ) -> Result<(), AppError> {
     state.db.set_pricing_model_source(app_type, value).await
@@ -562,6 +542,7 @@ pub const WEB_COMPAT_TAURI_COMMANDS: &[&str] = &[
     "sync_session_index",
     "clear_session_index",
     "get_unreadable_providers",
+    "get_provider_editor_view",
     "get_unreadable_mcp_servers",
     "get_opencode_default_model",
     "set_opencode_default_model",
@@ -698,6 +679,7 @@ pub const WEB_COMPAT_TAURI_COMMANDS: &[&str] = &[
     "s3_sync_upload",
     "s3_sync_download",
     "s3_sync_save_settings",
+    "s3_sync_clear_settings",
     "s3_sync_fetch_remote_info",
     "parse_deeplink",
     "merge_deeplink_config",
@@ -2626,7 +2608,6 @@ pub fn run() {
             tray_panel::tray_panel_hide,
             tray_panel::tray_panel_action,
             tray::tray_app_page_seen,
-            commands::exit_proxy_apps_in_mode,
             commands::get_proxy_status,
             // Global & Per-App Config
             commands::get_global_proxy_config,

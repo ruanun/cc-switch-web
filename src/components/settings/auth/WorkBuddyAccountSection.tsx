@@ -28,6 +28,7 @@ import { useWorkBuddySwitch } from "@/components/providers/useWorkBuddyOfficial"
 import { WORKBUDDY_QUOTA_KEY } from "@/components/providers/workbuddyQuota";
 import { WorkBuddyAccountQuota } from "@/components/settings/auth/AccountQuota";
 import type { WorkBuddyEdition, WorkBuddyQuota } from "@/lib/api/auth";
+import { isWebMode } from "@/lib/webMode";
 import { useQuotaPlansByKey } from "@/lib/query/accountPlans";
 import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 
@@ -90,10 +91,12 @@ function WorkBuddyEditionAccountSection({
     queryKeyScope: edition,
   });
   const accountUsers = useManagedAccountUsers(PROVIDER, defaultAccountId);
+  // workbuddy_account_live_state 未在 Web dispatch 注册，Web 部署不触达
   const { data: live } = useQuery({
     queryKey: workbuddyLiveKey(edition),
     queryFn: authApi.workbuddyAccountLiveState,
     refetchInterval: 5000,
+    enabled: !isWebMode(),
   });
   const { switchToAccount, switching } = useWorkBuddySwitch();
   const [addHint, setAddHint] = React.useState<AddHint>(null);

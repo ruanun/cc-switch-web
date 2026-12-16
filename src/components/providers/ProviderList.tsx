@@ -381,8 +381,11 @@ export function ProviderList({
 
   const searchKeyword = isSearchOpen ? searchTerm.trim().toLowerCase() : "";
 
-  // DSH 登录了 DeepSeek 账号时，「已添加」最前面画一张官方账号卡（不是供应商行，见 DshAccountCard）
-  const { data: dshAccount } = useDshAccountStatus(appId === "dsh");
+  // DSH 登录了 DeepSeek 账号时，「已添加」最前面画一张官方账号卡（不是供应商行，见 DshAccountCard）。
+  // dsh_* 未在 Web dispatch 注册，查询只在桌面启用
+  const { data: dshAccount } = useDshAccountStatus(
+    appId === "dsh" && !isWebMode(),
+  );
   const dshAccountCard =
     appId === "dsh" && dshAccount?.signedIn ? dshAccount : null;
   const showDshAccountCard = Boolean(
@@ -459,6 +462,7 @@ export function ProviderList({
       t,
       providers: filteredProviders,
       isInConfig,
+      webMode: isWebMode(),
       currentOmoId,
       currentOmoSlimId,
       defaultModel:

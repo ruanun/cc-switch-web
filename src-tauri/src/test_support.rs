@@ -100,6 +100,38 @@ pub(crate) fn dir_holds_file_with(dir: &Path, bytes: &[u8]) -> bool {
         .any(|entry| std::fs::read(entry.path()).is_ok_and(|content| content == bytes))
 }
 
+/// `usage_events::notify_log_recorded` 的测试观测计数。
+///
+/// 桌面版由 `usage_events::notify_log_recorded` 内部的 `TEST_NOTIFY_COUNT` 计数；
+/// headless 的 stub（lib.rs 内联模块，无计数器）下改为在生产派发点计数
+/// （生产代码对 `notify_log_recorded` 的全部调用点都挂了 `note_dispatch`，
+/// 两边计数一一对应）。`take()` 返回自上次调用以来的派发次数并清零。
+pub(crate) mod usage_notify {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[cfg(not(feature = "desktop"))]
+    static DISPATCH_COUNT: AtomicU32 = AtomicU32::new(0);
+
+    /// 每个生产派发点在调用 `notify_log_recorded()` 前调用（仅测试构建生效）。
+    #[cfg(feature = "desktop")]
+    pub(crate) fn note_dispatch() {}
+
+    #[cfg(not(feature = "desktop"))]
+    pub(crate) fn note_dispatch() {
+        DISPATCH_COUNT.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn take() -> u32 {
+        crate::usage_events::take_test_notify_count()
+    }
+
+    #[cfg(not(feature = "desktop"))]
+    pub(crate) fn take() -> u32 {
+        DISPATCH_COUNT.swap(0, Ordering::Relaxed)
+    }
+}
+
 mod tests {
     use super::EnvVars;
 

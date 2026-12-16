@@ -35,6 +35,7 @@ class JsonRpcWebSocketClient {
   private connectPromise: Promise<void> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closedByUser = false;
+  private hasEverConnected = false;
   private reconnectDelay = 1000;
   private readonly maxReconnectDelay = 30000;
 
@@ -50,6 +51,7 @@ class JsonRpcWebSocketClient {
 
       socket.onopen = () => {
         console.log("[WS] Connected");
+        this.hasEverConnected = true;
         this.reconnectDelay = 1000;
         this.setupListeners(socket);
         resolve();
@@ -134,6 +136,17 @@ class JsonRpcWebSocketClient {
 
   private scheduleReconnect() {
     if (this.reconnectTimer) return;
+
+    // 认证保护开启时，登录前的握手必然失败（URL 里还没有 auth token）。
+    // 此时不要无限重试：登录成功会整页重载（AuthContext.login），新页面会用
+    // 带 token 的 URL 建立连接。认证关闭的部署首次连接即成功，不受影响；
+    // 已成功连接过的实例（hasEverConnected）保持原有断线自动重连语义。
+    if (!this.hasEverConnected && !resolveAuthToken()) {
+      console.log(
+        "[WS] 连接失败且尚无认证令牌：暂停自动重连（等待登录后整页重载）",
+      );
+      return;
+    }
 
     console.log(`[WS] Reconnecting in ${this.reconnectDelay}ms...`);
     this.reconnectTimer = setTimeout(() => {
@@ -241,15 +254,21 @@ class JsonRpcWebSocketClient {
   }
 }
 
+function resolveAuthToken(): string | null {
+  return (
+    import.meta.env.VITE_CC_SWITCH_AUTH_TOKEN ||
+    localStorage.getItem("cc_switch_auth_token") ||
+    null
+  );
+}
+
 function buildWsUrl(): string {
   const apiBase = import.meta.env.VITE_CC_SWITCH_API_BASE || "/api";
   const { protocol, host } = window.location;
   const wsProtocol = protocol === "https:" ? "wss:" : "ws:";
   const url = new URL(`${wsProtocol}//${host}${apiBase}/ws`);
 
-  const token =
-    import.meta.env.VITE_CC_SWITCH_AUTH_TOKEN ||
-    localStorage.getItem("cc_switch_auth_token");
+  const token = resolveAuthToken();
   if (token) {
     url.searchParams.set("auth", token);
   }

@@ -53,7 +53,13 @@ serde_json = { version = "1.0", features = ["preserve_order"] }
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
-tauri = { version = "2.8.2", features = ["tray-icon", "protocol-asset", "image-png", "macos-private-api"], optional = true }
+# "test" feature（tauri::test 的 mock runtime）供 desktop-only 的单元测试用
+# （startup_tests / provider_concurrency_tests）。cargo 不支持按 feature 门控
+# dev-dependencies（optional dev-dep 非法、cfg(feature) 的 target 表不生效），
+# 所以放在这份 optional 依赖上：headless（不激活 desktop）不拉 tauri，桌面测试
+# 构建时与正式依赖合并 features。mock runtime 在生产里无人调用，release 随
+# strip 去除。
+tauri = { version = "2.8.2", features = ["tray-icon", "protocol-asset", "image-png", "macos-private-api", "test"], optional = true }
 tauri-plugin-log = { version = "2", optional = true }
 tauri-plugin-opener = { version = "2", optional = true }
 tauri-plugin-process = { version = "2", optional = true }
@@ -189,5 +195,8 @@ strip = "symbols"
 
 [dev-dependencies]
 serial_test = "3"
-tauri = { version = "2.8.2", features = ["test"] }
+# 注意：不在这里放 tauri（tauri::test 供 startup_tests / provider_concurrency_tests 用，
+# 由上面 [dependencies] 里 optional tauri 的 "test" feature 提供）。dev-dependencies 无法
+# 按 feature 门控，放这里会让 headless --tests 强制构建 tauri→gtk→glib 系依赖，
+# 无桌面环境的机器无法编译测试。
 tokio = { version = "1", features = ["test-util"] }

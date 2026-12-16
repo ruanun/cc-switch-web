@@ -12,7 +12,6 @@ export default defineConfig({
         __dirname,
         "./src/lib/transport/transport.impl.tauri.ts",
       ),
-      "@platform/updater-impl": path.resolve(__dirname, "./src/lib/updater.web.ts"),
       "@platform/platform-paths-impl": path.resolve(
         __dirname,
         "./src/lib/platform-paths.tauri.ts",

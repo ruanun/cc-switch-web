@@ -137,7 +137,8 @@ interface SkillsPageProps {
   installTo: InstallRunner;
   /** 「已安装 · 3 个应用 ›」：切到已安装段并定位到那一行 */
   onShowInstalled: (skillId: string) => void;
-  onOpenRepoManager: () => void;
+  /** 「管理仓库」入口：Web 部署不提供（仓库发现要下载归档到本机），不传即隐藏所有入口 */
+  onOpenRepoManager?: () => void;
   /** 没配置仓库时在空状态提供切到 skills.sh 的入口 */
   onOpenSkillsSh?: () => void;
   /** 安装后有应用没能启用：交给已安装段标 ⚠ */
@@ -561,18 +562,26 @@ export function SkillsPage({
       body = String(discoverErrorValue ?? "");
       buttons = [
         { label: t("common.retry"), onClick: reload },
-        {
-          label: t("skillsPage.discover.manageRepos"),
-          onClick: onOpenRepoManager,
-        },
+        ...(onOpenRepoManager
+          ? [
+              {
+                label: t("skillsPage.discover.manageRepos"),
+                onClick: onOpenRepoManager,
+              },
+            ]
+          : []),
       ];
     } else if (!loadingRepos && repos.length === 0) {
       title = t("skills.repo.empty");
       buttons = [
-        {
-          label: t("skillsPage.discover.manageRepos"),
-          onClick: onOpenRepoManager,
-        },
+        ...(onOpenRepoManager
+          ? [
+              {
+                label: t("skillsPage.discover.manageRepos"),
+                onClick: onOpenRepoManager,
+              },
+            ]
+          : []),
         ...(onOpenSkillsSh
           ? [{ label: "skills.sh", onClick: onOpenSkillsSh }]
           : []),
@@ -594,10 +603,14 @@ export function SkillsPage({
             });
       buttons = [
         { label: t("common.retry"), onClick: reload },
-        {
-          label: t("skillsPage.discover.manageRepos"),
-          onClick: onOpenRepoManager,
-        },
+        ...(onOpenRepoManager
+          ? [
+              {
+                label: t("skillsPage.discover.manageRepos"),
+                onClick: onOpenRepoManager,
+              },
+            ]
+          : []),
       ];
     } else if (statusFilter === "uninstalled" && !normalizedQuery) {
       title = t("skillsPage.discover.allInstalled");
@@ -1091,7 +1104,8 @@ function ReposFilterPopover({
   active: boolean;
   onOnlyUninstalledChange: (checked: boolean) => void;
   onToggleRepo: (repo: SkillRepo, enabled: boolean) => Promise<void>;
-  onManage: () => void;
+  /** 「管理仓库」入口；Web 部署不传（仓库发现要下载归档），按钮随之隐藏 */
+  onManage?: () => void;
 }) {
   const { t } = useTranslation();
   const failureByRepo = new Map(
@@ -1185,16 +1199,18 @@ function ReposFilterPopover({
           </>
         )}
         <div aria-hidden="true" className="mx-1.5 my-1 h-px bg-border" />
-        <button
-          type="button"
-          onClick={() => {
-            setOpen(false);
-            onManage();
-          }}
-          className="flex h-8 items-center rounded-control px-2.5 text-left text-body transition-colors hover:bg-subtle"
-        >
-          {t("skillsPage.repos.manage")}
-        </button>
+        {onManage && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onManage();
+            }}
+            className="flex h-8 items-center rounded-control px-2.5 text-left text-body transition-colors hover:bg-subtle"
+          >
+            {t("skillsPage.repos.manage")}
+          </button>
+        )}
       </PopoverContent>
     </Popover>
   );

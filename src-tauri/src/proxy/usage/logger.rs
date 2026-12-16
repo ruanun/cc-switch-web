@@ -233,6 +233,8 @@ impl<'a> UsageLogger<'a> {
                     log.request_id
                 );
             }
+            #[cfg(test)]
+            crate::test_support::usage_notify::note_dispatch();
             crate::usage_events::notify_log_recorded();
         }
 
@@ -620,7 +622,7 @@ mod tests {
     fn identical_replay_writes_and_notifies_once() -> Result<(), AppError> {
         let db = Database::memory()?;
         let logger = UsageLogger::new(&db);
-        crate::usage_events::take_test_notify_count();
+        crate::test_support::usage_notify::take();
         let log = request_log("stable-id", 10);
 
         logger.log_request(&log)?;
@@ -633,7 +635,7 @@ mod tests {
             |row| row.get(0),
         )?;
         assert_eq!(count, 1);
-        assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+        assert_eq!(crate::test_support::usage_notify::take(), 1);
         Ok(())
     }
 
@@ -641,7 +643,7 @@ mod tests {
     fn semantic_collision_uses_deterministic_idempotent_fallback() -> Result<(), AppError> {
         let db = Database::memory()?;
         let logger = UsageLogger::new(&db);
-        crate::usage_events::take_test_notify_count();
+        crate::test_support::usage_notify::take();
         let first = request_log("shared-id", 10);
         let second = request_log("shared-id", 20);
 
@@ -660,7 +662,7 @@ mod tests {
         assert_eq!(rows[0], ("shared-id".to_string(), 10));
         assert!(rows[1].0.starts_with("shared-id:collision:"));
         assert_eq!(rows[1].1, 20);
-        assert_eq!(crate::usage_events::take_test_notify_count(), 2);
+        assert_eq!(crate::test_support::usage_notify::take(), 2);
         Ok(())
     }
 

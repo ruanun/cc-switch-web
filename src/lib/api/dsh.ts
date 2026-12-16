@@ -15,8 +15,8 @@ export interface DshWallet {
 }
 
 /**
- * DeepSeek 账号（OAuth）登录：存在 `$DSH_HOME/.credentials.yaml`，DeepSeek Harness 的
- * Web 和 Desktop 共用同一份，任一端登录 / 退出两端同时生效。
+ * DeepSeek 账号（OAuth）登录：存在本机 `$DSH_HOME/.credentials.yaml`。dsh_* 命令只在
+ * 桌面注册（未在 Web dispatch 放行），这些接口仅桌面可用。
  */
 export interface DshAccountStatus {
   signedIn: boolean;
@@ -49,9 +49,9 @@ export const dshApi = {
   /** `remote` 为 false 时不联网，只读本机登录 */
   accountStatus: (remote: boolean) =>
     invoke<DshAccountStatus>("dsh_account_status", { remote }),
-  /** Web 和 Desktop 同时退出 */
+  /** 登出只影响本机凭据文件 */
   accountSignOut: () => invoke<void>("dsh_account_sign_out"),
-  /** 和 DeepSeek Harness Web 同一套浏览器登录；登录写进 Web 与 Desktop 共用的凭据文件 */
+  /** 同一套浏览器授权；登录写进本机凭据文件 */
   loginStart: () => invoke<DshLoginStart>("dsh_account_login_start"),
   /** 还在等浏览器时是 false，登录已保存时是 true */
   loginPoll: (flowId: string) =>

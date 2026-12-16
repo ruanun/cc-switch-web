@@ -1221,7 +1221,8 @@ pub fn set_opencode_default_model(model: String) -> Result<(), AppError> {
 // OpenClaw 专属命令 → 已迁移至 commands/openclaw.rs
 // ============================================================================
 
-#[cfg(test)]
+// 用 desktop-only 的 suggested_claude_desktop_routes；headless 不编译。
+#[cfg(all(test, feature = "desktop"))]
 mod import_claude_desktop_tests {
     use super::suggested_claude_desktop_routes;
     use crate::provider::{Provider, ProviderMeta};
@@ -1332,7 +1333,8 @@ mod import_claude_desktop_tests {
     }
 }
 
-#[cfg(test)]
+// 用 desktop-only 的 resolve_native_credentials / resolve_coding_plan_credentials；headless 不编译。
+#[cfg(all(test, feature = "desktop"))]
 mod native_query_credentials_tests {
     use super::{resolve_coding_plan_credentials, resolve_native_credentials};
     use crate::app_config::AppType;
@@ -1435,7 +1437,8 @@ mod native_query_credentials_tests {
     }
 }
 
-#[cfg(test)]
+// 引用 desktop-only 的 delete_provider 命令与 official_cards_sync；headless 测试不编译。
+#[cfg(all(test, feature = "desktop"))]
 mod delete_official_account_tests {
     use super::*;
     use crate::commands::official_cards_sync::sync_official_cards_and_emit;

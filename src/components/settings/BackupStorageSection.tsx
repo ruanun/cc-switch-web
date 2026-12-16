@@ -35,11 +35,12 @@ export function BackupStorageSection() {
   const { t } = useTranslation();
   const { locations, isLoading, isError, remove, isDeleting } =
     useBackupLocations();
-  // 备份目录是服务器/本机文件系统路径：Web 部署不显示这块（含「打开目录」「删除」）
-  if (isWebMode()) return null;
+  // Rules of hooks：useState 必须在下面的守卫 return null 之前调用
   const [pending, setPending] = useState<BackupLocation | null>(null);
   // 默认折叠：备份类别多时列表较长，标题行仍显示合计大小
   const [open, setOpen] = useState(false);
+  // 备份目录是服务器/本机文件系统路径：Web 部署不显示这块（含「打开目录」「删除」）
+  if (isWebMode()) return null;
 
   const itemText = (id: string, field: "name" | "hint") =>
     t(`settings.backupStorage.items.${id}.${field}`, { defaultValue: id });

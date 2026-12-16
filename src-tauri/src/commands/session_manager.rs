@@ -16,7 +16,8 @@ use crate::session_manager::content::{self, BlockContent};
 #[cfg(feature = "desktop")]
 use crate::session_manager::model::{ContentRef, ImageRef, TranscriptChunk};
 
-#[cfg(test)]
+// 测试走 desktop 命令（tauri::ipc::Channel 参数）+ tauri::async_runtime；headless 不编译。
+#[cfg(all(test, feature = "desktop"))]
 #[path = "session_manager_tests.rs"]
 mod tests;
 

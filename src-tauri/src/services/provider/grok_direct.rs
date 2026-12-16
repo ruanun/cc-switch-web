@@ -448,7 +448,7 @@ mod tests {
         let manager = std::sync::Arc::new(tokio::sync::RwLock::new(manager));
         let seeded = manager.clone();
         std::thread::spawn(move || {
-            tauri::async_runtime::block_on(async move {
+            crate::runtime::block_on(async move {
                 seeded
                     .read()
                     .await

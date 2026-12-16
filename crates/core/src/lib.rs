@@ -18,10 +18,12 @@ pub use cc_switch::HeadlessStatusCallback as S3AutoSyncStatusCallback;
 pub use cc_switch::S3SyncSettings;
 use cc_switch::{
     default_sql_export_file_name, export_database_sql, export_database_to_file, AppError,
-    AppSettings, AppState, AppType, Database, EndpointLatency, McpServer, OpenCodeModelRef,
+    AppSettings, AppState, AppType, EndpointLatency, McpServer, OpenCodeModelRef,
     ProfilePayload, ProfileScope, ProfileService, Provider, ProviderService, SkillService,
     SpeedtestService,
 };
+/// 数据库句柄：Web 侧故障转移校验（require_failover_provider 等）直接读 DB。
+pub use cc_switch::Database;
 use chrono::Utc;
 use indexmap::IndexMap;
 use tokio::sync::RwLock;
@@ -39,7 +41,7 @@ pub use cc_switch::{
     OpenClawDefaultModel, OpenClawEnvConfig, OpenClawModelCatalogEntry, OpenClawToolsConfig,
     OptimizerConfig, PaginatedLogs, PiCurrentState, PiPromptFileKind, PiPromptFileSnapshot,
     PiPromptTemplate, PiSessionDiscovery, Provider as CoreProvider, ProviderLimitStatus,
-    ProviderStats, RectifierConfig, RequestLogDetail, SessionSyncResult, SkillBackupEntry,
+    ProviderMeta, ProviderStats, RectifierConfig, RequestLogDetail, SessionSyncResult, SkillBackupEntry,
     SkillMigrationResult, SkillRepo, SkillStorageLocation, SkillUpdateInfo,
     SkillsMigrationPayload, SkillsShSearchResult, StreamCheckConfig, StreamCheckResult,
     StreamCheckService, SubscriptionQuota, UniversalProvider, UsageResult, UsageScript,
@@ -49,6 +51,10 @@ pub use cc_switch::{
 pub use cc_switch::run_periodic_session_usage_sync;
 /// 模式控制器（路由 / Stack / 直连）由桌面命令层使用；Web 服务器复用同一实现。
 pub use cc_switch::mode;
+/// 设备本地模式状态（`mode::state::stack` 读取 Stack 名单等），Web 服务器复用。
+pub use cc_switch::live;
+/// WorkBuddy 版本枚举：前端 `get_config_status` / `get_config_dir` 带 `workbuddyEdition`。
+pub use cc_switch::WorkBuddyEdition;
 /// Claude Code 官方订阅账号管理器（授权中心加号 / 登录流程），headless 由 CoreContext 持有。
 pub use cc_switch::ClaudeAccountManager;
 
@@ -409,14 +415,59 @@ pub fn read_live_provider_settings(app: &str) -> Result<serde_json::Value, Strin
     ProviderService::read_live_settings(app_type).map_err(|e| e.to_string())
 }
 
+/// 获取供应商可用模型列表（前端 `fetch_models_for_config` 命令）
+///
+/// 前端会带上 v4 的四个扩展参数（camelCase 键，由 dispatch 解析）：
+/// `customUserAgent`、`apiFormat`、`requestHeaders`、`includeNonChatModels`。
+/// 门面拿不到 reqwest 的 `HeaderValue`（cc-switch-core 不依赖 reqwest），所以
+/// 自定义 UA 塞进请求头映射传递：`build_model_fetch_headers` 里请求头 UA 的优先级
+/// 本来就高于供应商自定义 UA（显式 UA > 请求头 UA > 默认兜底），语义等价；
+/// 与桌面命令一致，非法 UA 静默忽略，不阻断取模型。
 pub async fn fetch_models_for_config(
     base_url: &str,
     api_key: &str,
     is_full_url: bool,
     models_url: Option<&str>,
+    custom_user_agent: Option<&str>,
+    api_format: Option<&str>,
+    request_headers: Option<&serde_json::Map<String, serde_json::Value>>,
+    include_non_chat_models: bool,
 ) -> Result<Vec<FetchedModel>, String> {
-    cc_switch::fetch_models(base_url, api_key, is_full_url, models_url, None, None, None, false)
-        .await
+    let mut headers: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    if let Some(map) = request_headers {
+        for (name, value) in map {
+            let Some(value) = value.as_str() else {
+                return Err(format!("Invalid model-fetch header value for {name}: expected string"));
+            };
+            headers.insert(name.clone(), value.to_string());
+        }
+    }
+    if let Some(ua) = custom_user_agent
+        .map(str::trim)
+        .filter(|ua| !ua.is_empty())
+        .filter(|ua| {
+            // HeaderValue 只收可见 ASCII（含空格与制表符）；与桌面 parse_custom_user_agent
+            // 的 .ok().flatten() 一样，非法 UA 直接忽略。
+            !ua.bytes().any(|byte| byte != b'\t' && (byte < 0x20 || byte > 0x7e))
+        })
+    {
+        headers
+            .entry("User-Agent".to_string())
+            .or_insert_with(|| ua.to_string());
+    }
+    let headers = (!headers.is_empty()).then_some(headers);
+
+    cc_switch::fetch_models(
+        base_url,
+        api_key,
+        is_full_url,
+        models_url,
+        None,
+        api_format,
+        headers.as_ref(),
+        include_non_chat_models,
+    )
+    .await
 }
 
 pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, String> {
@@ -1999,8 +2050,19 @@ pub fn get_claude_config_status() -> ConfigStatus {
 }
 
 /// 获取指定应用配置状态
-pub fn get_config_status(app: &str) -> Result<ConfigStatus, String> {
+///
+/// `workbuddy_edition` 是前端 `get_config_status` 附带的 `workbuddyEdition`
+/// （"global" | "cn"）。与桌面命令一致：传了用传的版本，没传用设备当前选中版；
+/// WorkBuddy AI 版（国际版）的目录和国内版不同，不能忽略。
+pub fn get_config_status(app: &str, workbuddy_edition: Option<&str>) -> Result<ConfigStatus, String> {
     let app_type = AppType::from_str(app).map_err(|e| e.to_string())?;
+    let workbuddy_edition = match workbuddy_edition {
+        Some(raw) => Some(
+            WorkBuddyEdition::parse(raw)
+                .ok_or_else(|| format!("无效的 WorkBuddy 版本: {raw}"))?,
+        ),
+        None => None,
+    };
     let status = match app_type {
         AppType::Claude => cc_switch::get_claude_config_status_sync(),
         AppType::Codex => {
@@ -2050,13 +2112,24 @@ pub fn get_config_status(app: &str) -> Result<ConfigStatus, String> {
                     .to_string(),
             }
         }
+        AppType::WorkBuddy => {
+            // 与桌面一致：`workbuddy_edition.map(data_dir_for).unwrap_or_else(data_dir)`。
+            // 存在性仍按目录判断（与下方 v4 新应用一致，桌面是逐文件检测）。
+            let dir = match workbuddy_edition {
+                Some(edition) => workbuddy_data_dir_for_edition(edition),
+                None => cc_switch::app_config_dir(app_type.as_str())?,
+            };
+            ConfigStatus {
+                exists: dir.exists(),
+                path: dir.to_string_lossy().to_string(),
+            }
+        }
         AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Agy
         | AppType::Omp
         | AppType::Copilot
-        | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder => {
@@ -2075,6 +2148,85 @@ pub fn get_config_status(app: &str) -> Result<ConfigStatus, String> {
     };
 
     Ok(status)
+}
+
+/// WorkBuddy 指定版本的数据目录。
+///
+/// 桌面侧 `workbuddy_config::data_dir_for` 是 pub(crate)，crates 侧拿不到；这里按
+/// 相同的解析顺序复刻：设置里的版本目录覆盖 → 环境变量覆盖（`WORKBUDDY_AI_CONFIG_DIR`
+/// 只给国际版；`WORKBUDDY_CONFIG_DIR` 按路径末段归属）→ 家目录默认（`.workbuddy` /
+/// `.workbuddy-ai`）。桌面侧解析逻辑改动时需同步。
+fn workbuddy_data_dir_for_edition(edition: WorkBuddyEdition) -> std::path::PathBuf {
+    let home = headless_home_dir();
+
+    // settings.rs::resolve_override_path + get_workbuddy_override_dir：设置里的目录
+    // 覆盖（两版彼此独立），~ 前缀按家目录展开。
+    let resolve_override = |raw: &str, home: &std::path::Path| -> std::path::PathBuf {
+        if raw == "~" {
+            return home.to_path_buf();
+        }
+        if let Some(stripped) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+            return stripped
+                .split(['/', '\\'])
+                .fold(home.to_path_buf(), |path, part| path.join(part));
+        }
+        std::path::PathBuf::from(raw)
+    };
+    let settings = cc_switch::get_settings();
+    let override_dir = match edition {
+        WorkBuddyEdition::Cn => settings.workbuddy_config_dir.as_deref(),
+        WorkBuddyEdition::Global => settings.workbuddy_ai_config_dir.as_deref(),
+    }
+    .map(|raw| resolve_override(raw, &home));
+    if let Some(dir) = override_dir {
+        return dir;
+    }
+
+    // workbuddy_config.rs::resolve_data_dir：环境变量覆盖。
+    let explicit = |value: Option<String>| -> Option<std::path::PathBuf> {
+        value
+            .map(|path| path.trim().to_string())
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from)
+    };
+    let config_override = explicit(std::env::var("WORKBUDDY_CONFIG_DIR").ok());
+    let ai_override = explicit(std::env::var("WORKBUDDY_AI_CONFIG_DIR").ok());
+    if edition == WorkBuddyEdition::Global {
+        if let Some(path) = ai_override {
+            return path;
+        }
+    }
+    // WORKBUDDY_CONFIG_DIR 只在路径末段与版本匹配时生效：末段 .workbuddy-ai 归国际版，
+    // 其余（默认 .workbuddy）归国内版，保证凭据路径不跨版本串读。
+    if let Some(path) = config_override.filter(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.eq_ignore_ascii_case(".workbuddy-ai") == (edition == WorkBuddyEdition::Global)
+            })
+    }) {
+        return path;
+    }
+
+    home.join(edition.dir_name())
+}
+
+/// config.rs::get_home_dir 的 headless 简化版：测试覆盖 → USERPROFILE（Windows）→
+/// HOME → 当前目录。
+fn headless_home_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("CC_SWITCH_TEST_HOME") {
+        let trimmed = dir.to_string_lossy().trim().to_string();
+        if !trimmed.is_empty() {
+            return std::path::PathBuf::from(trimmed);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(dir) = std::env::var_os("USERPROFILE").filter(|s| !s.is_empty()) {
+        return std::path::PathBuf::from(dir);
+    }
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
 /// 重启应用 (stub - not applicable for web server)
@@ -3560,15 +3712,17 @@ pub fn delete_mcp_server_in_config(ctx: &CoreContext, id: &str) -> Result<bool, 
 /// 设置启用状态并同步到客户端配置
 ///
 /// v4 用统一的 `toggle_app`（改启用位 + 写 live 配置）承担旧 `set_enabled` 的语义。
-#[allow(deprecated)]
-pub fn set_mcp_enabled(
+/// 与桌面命令一致走 `toggle_app_locked`：先拿这个应用的切换锁再读改写 live 配置
+/// （`McpService::toggle_app` 的契约要求调用方持锁）。
+pub async fn set_mcp_enabled(
     ctx: &CoreContext,
     app: &str,
     id: &str,
     enabled: bool,
 ) -> Result<bool, String> {
     let app_ty = AppType::from_str(app).map_err(|e| e.to_string())?;
-    cc_switch::McpService::toggle_app(ctx.app_state(), id, app_ty, enabled)
+    cc_switch::McpService::toggle_app_locked(ctx.app_state(), id, app_ty, enabled)
+        .await
         .map(|_| true)
         .map_err(|e| e.to_string())
 }
@@ -3589,14 +3743,18 @@ pub fn delete_mcp_server(ctx: &CoreContext, id: &str) -> Result<bool, String> {
 }
 
 /// 切换 MCP 服务器在指定应用的启用状态
-pub fn toggle_mcp_app(
+///
+/// 与桌面命令一致走 `toggle_app_locked`：先拿这个应用的切换锁再读改写 live 配置
+/// （`McpService::toggle_app` 的契约要求调用方持锁）。
+pub async fn toggle_mcp_app(
     ctx: &CoreContext,
     server_id: &str,
     app: &str,
     enabled: bool,
 ) -> Result<(), String> {
     let app_ty = AppType::from_str(app).map_err(|e| e.to_string())?;
-    cc_switch::McpService::toggle_app(ctx.app_state(), server_id, app_ty, enabled)
+    cc_switch::McpService::toggle_app_locked(ctx.app_state(), server_id, app_ty, enabled)
+        .await
         .map_err(|e| e.to_string())
 }
 
@@ -4172,6 +4330,39 @@ pub fn get_unreadable_providers(
     let entries = cc_switch::ProviderService::list_unreadable(ctx.app_state(), app_type)
         .map_err(|e| e.to_string())?;
     serde_json::to_value(entries).map_err(|e| e.to_string())
+}
+
+/// 供应商编辑器底部 JSON 的显示内容（get_provider_editor_view）：切到这个供应商之后
+/// 配置文件会是什么样。`settings_config` 是供应商的行（新增时传空对象）；编辑已有供应商时
+/// 传 `provider_id` 让后端按库里那一行认官方卡，`meta` 保留 Codex Copilot 等的认证身份。
+/// 纯投影计算（读库 + 按 settings_config 拼装），无本机探测，Web 可用。
+pub fn get_provider_editor_view(
+    ctx: &CoreContext,
+    app: &str,
+    settings_config: &serde_json::Value,
+    category: Option<&str>,
+    provider_id: Option<&str>,
+    meta: Option<&cc_switch::ProviderMeta>,
+) -> Result<serde_json::Value, String> {
+    let app_type = AppType::from_str(app).map_err(|e| e.to_string())?;
+    let state = ctx.app_state();
+    let category = cc_switch::ProviderService::editor_category(
+        state,
+        &app_type,
+        provider_id,
+        category.map(str::to_string),
+    )
+    .map_err(|e| e.to_string())?;
+    let view = cc_switch::ProviderService::editor_view_with_meta(
+        state,
+        app_type,
+        settings_config,
+        category.as_deref(),
+        provider_id,
+        meta,
+    )
+    .map_err(|e| e.to_string())?;
+    serde_json::to_value(view).map_err(|e| e.to_string())
 }
 
 /// OpenCode 顶层 `model`（`<provider>/<model>`）

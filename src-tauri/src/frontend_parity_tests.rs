@@ -232,6 +232,12 @@ fn backend_constants_match_shared_fixture() {
             json!({"saved": saved, "ordered": ordered})
         })
         .collect();
+    // tray::WARN_BELOW_PERCENT 是 desktop-only；headless 用字面量镜像同一值
+    // （改托盘常量时需同步这里，桌面端的 golden 断言会拦住两边不一致）。
+    #[cfg(feature = "desktop")]
+    let quota_warn_below_percent = crate::tray::WARN_BELOW_PERCENT;
+    #[cfg(not(feature = "desktop"))]
+    let quota_warn_below_percent = 20.0;
     let constants = json!({
         "copilotReasoningEfforts": crate::copilot_config::REASONING_EFFORTS,
         "codexReservedModelProviderIds": crate::codex_config::CODEX_RESERVED_MODEL_PROVIDER_IDS,
@@ -250,7 +256,7 @@ fn backend_constants_match_shared_fixture() {
             crate::services::subscription::TIER_KIMI_MONTHLY_TOTAL,
             crate::services::subscription::TIER_KIMI_MONTHLY_CODE,
         ],
-        "quotaWarnBelowPercent": crate::tray::WARN_BELOW_PERCENT,
+        "quotaWarnBelowPercent": quota_warn_below_percent,
         "exchangeRateCurrencies": crate::services::exchange_rates::TARGET_CURRENCIES,
         "customIcon": {
             "prefix": crate::services::provider::icon::CUSTOM_ICON_PREFIX,

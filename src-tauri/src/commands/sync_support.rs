@@ -284,25 +284,40 @@ pub fn success_payload_with_warning(backup_id: String, warning: Option<String>) 
     )
 }
 
-pub fn import_database_with_sync<F>(db: Arc<Database>, import: F) -> Result<Value, AppError>
+/// SQL 导入 + 导入后同步，贯穿调用方的真实 [`AppState`]：`run_post_import_sync`
+/// 的 live 同步与 `usage_cache.invalidate_all()` 打在常驻状态上，与切换锁、
+/// 运行中的代理服务共享同一份 usage 缓存（桌面导入路径用这个变体）。
+pub fn import_database_with_sync_in<F>(
+    app_state: &AppState,
+    import: F,
+) -> Result<Value, AppError>
 where
     F: FnOnce(&Database) -> Result<String, AppError>,
 {
-    let app_state = AppState::new(db);
     let backup_id = {
         // SQL restore replaces the `skills` table. Exclude local Skill
         // mutations while the database image is being swapped.
         let _skill_state_guard = crate::services::skill::skill_state_write_guard();
         import(&app_state.db)?
     };
-    let warning = post_sync_warning_from_result(Ok(run_post_import_sync(&app_state)));
+    let warning = post_sync_warning_from_result(Ok(run_post_import_sync(app_state)));
     if let Some(msg) = warning.as_ref() {
         log::warn!("[Import] post-import sync warning: {msg}");
     }
     Ok(success_payload_with_warning(backup_id, warning))
 }
 
-#[cfg(test)]
+/// 一次性 [`AppState`] 版本（Web/headless 导入路径，fork 有意行为）：没有外部
+/// 常驻状态可贯穿，post-import 同步打在本次导入专用的临时状态上。
+pub fn import_database_with_sync<F>(db: Arc<Database>, import: F) -> Result<Value, AppError>
+where
+    F: FnOnce(&Database) -> Result<String, AppError>,
+{
+    import_database_with_sync_in(&AppState::new(db), import)
+}
+
+// 测试依赖 desktop-only 的 s3_sync / webdav_sync 后端模块；headless 不编译。
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::{
         attach_warning, map_sync_result, persist_sync_error, post_sync_warning_from_result,

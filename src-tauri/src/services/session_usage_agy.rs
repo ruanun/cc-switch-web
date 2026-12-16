@@ -577,6 +577,8 @@ fn import_records_with_cursor(
     }
     tx.commit()?;
     if removed > 0 && imported == 0 {
+        #[cfg(test)]
+        crate::test_support::usage_notify::note_dispatch();
         crate::usage_events::notify_log_recorded();
     }
     Ok((imported, skipped))

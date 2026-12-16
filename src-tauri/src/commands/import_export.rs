@@ -14,7 +14,7 @@ use crate::database::Database;
 #[cfg(feature = "desktop")]
 use crate::error::AppError;
 #[cfg(feature = "desktop")]
-use crate::import_export_support::{export_database_to_file, import_database_with_sync};
+use crate::import_export_support::{export_database_to_file, import_database_with_sync_in};
 #[cfg(feature = "desktop")]
 use crate::services::provider::ProviderService;
 #[cfg(feature = "desktop")]
@@ -66,11 +66,12 @@ pub async fn import_config_from_file(
     #[allow(non_snake_case)] filePath: String,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
-    let db = state.db.clone();
+    // 贯穿真实 AppState：导入后的 post-import 同步与 usage 缓存失效打在常驻状态上
+    let app_state = state.inner().clone();
     run_with_database_restore_lock(move || {
         tauri::async_runtime::spawn_blocking(move || {
             let path_buf = PathBuf::from(&filePath);
-            import_database_with_sync(db, |db| db.import_sql(&path_buf))
+            import_database_with_sync_in(&app_state, |db| db.import_sql(&path_buf))
         })
     })
     .await

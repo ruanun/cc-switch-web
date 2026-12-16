@@ -23,6 +23,7 @@ import type { InstallMethod, ToolInstallationReport } from "@/lib/api/settings";
 import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
 import { copyText } from "@/lib/clipboard";
 import { isLinux, isWindows } from "@/lib/platform";
+import { isWebMode } from "@/lib/webMode";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { isPrereleaseVersion } from "@/lib/version";
@@ -294,7 +295,8 @@ export function InstallCommandsDialog({
         ? [channel.method]
         : [],
     );
-    if (isWsl || !methods.length) return;
+    // get_install_manager_availability 未在 Web dispatch 注册（探测本机安装器）
+    if (isWebMode() || isWsl || !methods.length) return;
     void settingsApi
       .getInstallManagerAvailability(methods)
       .then((result) => {

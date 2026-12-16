@@ -3751,7 +3751,7 @@ wire_api = "responses"
         for mode in ["direct", "proxy"] {
             with_test_home(|state, _| {
                 crate::settings::reload_settings().unwrap();
-                let runtime = tauri::async_runtime::handle();
+                let runtime = crate::runtime::handle();
                 let token = crate::codex_config::test_codex_id_token("same-user");
                 runtime
                     .block_on(
@@ -3899,6 +3899,8 @@ wire_api = "responses"
             .map_err(|error| error.to_string())
     }
 
+    // 走 tauri mock app + desktop-only 命令 remove_account_and_cards；headless 不编译。
+    #[cfg(feature = "desktop")]
     async fn remove_codex_account(state: &AppState, id: &str) -> Result<(), String> {
         let app = tauri::test::mock_builder()
             .manage(crate::commands::CodexOAuthState(
@@ -3909,8 +3911,10 @@ wire_api = "responses"
         crate::commands::remove_account_and_cards(app.handle(), state, &AppType::Codex, id).await
     }
 
+    // 仅被上面 desktop-only 的删卡测试使用；headless 不编译。
+    #[cfg(feature = "desktop")]
     fn seed_codex_recovery_accounts(state: &AppState) {
-        tauri::async_runtime::block_on(async {
+        crate::runtime::block_on(async {
             for (id, user) in [("acct-old", "old-user"), ("acct-new", "new-user")] {
                 state
                     .codex_oauth_manager
@@ -3921,6 +3925,8 @@ wire_api = "responses"
         });
     }
 
+    // 经 desktop-only 的 remove_codex_account 助手（tauri mock app + 删卡命令）；headless 不编译。
+    #[cfg(feature = "desktop")]
     #[test]
     #[serial]
     fn codex_account_removal_deletes_local_cards_while_logout_preserves_them() {
@@ -3964,12 +3970,12 @@ wire_api = "responses"
                     .unwrap();
                 ProviderService::switch(state, AppType::Codex, &current.id).unwrap();
                 if logout_all {
-                    tauri::async_runtime::block_on(
+                    crate::runtime::block_on(
                         crate::commands::logout_codex_oauth_with_switch_lock(state),
                     )
                     .unwrap();
                 } else {
-                    tauri::async_runtime::block_on(remove_codex_account(state, "acct-old"))
+                    crate::runtime::block_on(remove_codex_account(state, "acct-old"))
                         .unwrap();
                 }
                 if logout_all {
@@ -4076,6 +4082,8 @@ wire_api = "responses"
         }
     }
 
+    // 经 desktop-only 的 remove_codex_account 助手（tauri mock app + 删卡命令）；headless 不编译。
+    #[cfg(feature = "desktop")]
     #[test]
     #[serial]
     fn codex_account_removal_moves_direct_and_remembered_route_before_deleting_cards() {
@@ -4089,13 +4097,13 @@ wire_api = "responses"
                 state.db.save_provider(&AppType::Codex, provider).unwrap();
             }
             ProviderService::switch(state, AppType::Codex, &current.id).unwrap();
-            tauri::async_runtime::block_on(crate::mode::controller::set_route(
+            crate::runtime::block_on(crate::mode::controller::set_route(
                 state,
                 &AppType::Codex,
                 &second.id,
             ))
             .unwrap();
-            tauri::async_runtime::block_on(remove_codex_account(state, "acct-old")).unwrap();
+            crate::runtime::block_on(remove_codex_account(state, "acct-old")).unwrap();
             for id in [&current.id, &second.id] {
                 assert!(!state.db.provider_exists(id, &AppType::Codex).unwrap());
             }
@@ -4110,7 +4118,7 @@ wire_api = "responses"
                 Some(fallback.id.as_str())
             );
             assert!(
-                !tauri::async_runtime::block_on(state.codex_oauth_manager.list_accounts())
+                !crate::runtime::block_on(state.codex_oauth_manager.list_accounts())
                     .iter()
                     .any(|account| account.id == "acct-old")
             );
@@ -4120,6 +4128,8 @@ wire_api = "responses"
         });
     }
 
+    // 用 desktop-only 的 crate 根函数 initialize_common_config_snippets；headless 不编译。
+    #[cfg(feature = "desktop")]
     #[test]
     #[serial]
     fn deleted_codex_account_recovers_after_persisted_startup() {
@@ -4127,7 +4137,7 @@ wire_api = "responses"
             let _guard = test_guard();
             let _home = TempHome::new();
             crate::settings::reload_settings().unwrap();
-            let runtime = tauri::async_runtime::handle();
+            let runtime = crate::runtime::handle();
             let db = Arc::new(Database::memory().unwrap());
             let state = AppState::new(db.clone());
             let token = crate::codex_config::test_codex_id_token("same-user");
@@ -4296,6 +4306,8 @@ wire_api = "responses"
         }
     }
 
+    // 经 desktop-only 的 remove_codex_account 助手（tauri mock app + 删卡命令）；headless 不编译。
+    #[cfg(feature = "desktop")]
     #[test]
     #[serial]
     fn codex_auth_center_removal_waits_for_provider_switch_lock() {
@@ -5541,7 +5553,7 @@ wire_api = "responses"
     fn add_first_managed_codex_current_failure_rolls_forward_on_recovery() {
         with_test_home(|state, _| {
             crate::settings::reload_settings().expect("reload settings");
-            tauri::async_runtime::block_on(async {
+            crate::runtime::block_on(async {
                 state
                     .codex_oauth_manager
                     .add_test_account_with_user_identity(
@@ -5625,7 +5637,7 @@ wire_api = "responses"
                         ..Default::default()
                     })
                     .unwrap();
-                    let runtime = tauri::async_runtime::handle();
+                    let runtime = crate::runtime::handle();
                     runtime
                         .block_on(
                             state

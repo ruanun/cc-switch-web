@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getVersion } from "@tauri-apps/api/app";
 import { Sparkles } from "lucide-react";
 import {
   Dialog,
@@ -13,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { providersApi, settingsApi } from "@/lib/api";
+import { getCurrentVersion } from "@/lib/updater";
 import { useSettingsQuery } from "@/lib/query";
 import { markSeen } from "@/lib/whatsNew";
 import type { Settings } from "@/types";
@@ -81,7 +81,8 @@ export function NewLayoutDialog() {
       // 更新摘要一并记成已看，不再接着弹第二个。看到这里的是从 3.x 升上来的用户，
       // 之前没有记录，摘要本来也只会显示当前这一版；那几条是相对上一个 4.x 预览版
       // 的改动，对他们不如这个弹窗和「查看更新说明」（正式版页面是 4.0 完整说明）有用。
-      const version = await getVersion().catch(() => undefined);
+      // getCurrentVersion 带 __APP_VERSION__ 回退：Web 模式也能拿到版本号打开发布页
+      const version = await getCurrentVersion().catch(() => undefined);
       await settingsApi.save({
         ...rest,
         newLayoutNoticeConfirmed: true,
@@ -95,7 +96,7 @@ export function NewLayoutDialog() {
 
   const handleViewReleaseNotes = async () => {
     try {
-      const version = await getVersion();
+      const version = await getCurrentVersion();
       await settingsApi.openExternal(
         version ? `${RELEASES_URL}/tag/v${version}` : RELEASES_URL,
       );

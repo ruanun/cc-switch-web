@@ -5,6 +5,7 @@ import { providersApi } from "@/lib/api";
 import { qoderApi, qoderKeys } from "@/lib/api/qoder";
 import { useQoderEdition } from "@/hooks/useQoderEdition";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import { isWebMode } from "@/lib/webMode";
 import { toast } from "@/lib/toast";
 import type { Provider } from "@/types";
 import type { QoderAccountsState } from "@/components/providers/presentation";
@@ -13,6 +14,7 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 /**
  * 供应商列表里 Qoder 官方账号卡要的东西：授权中心收录的账号、Qoder 现在登着的号（和授权中心
  * 共用同一份查询），以及卡片上的「添加」＝把 Qoder 的登录切到卡片绑定的号。
+ * get_qoder_auth_status 未在 Web dispatch 注册，查询只在桌面启用。
  */
 export function useQoderOfficialCards(enabled: boolean): {
   state: QoderAccountsState;
@@ -21,14 +23,15 @@ export function useQoderOfficialCards(enabled: boolean): {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const edition = useQoderEdition();
+  const queryEnabled = enabled && Boolean(edition) && !isWebMode();
   const status = useQuery({
     queryKey: qoderKeys.auth(edition ?? "global"),
     queryFn: () => qoderApi.getAuthStatus(),
-    enabled: enabled && Boolean(edition),
+    enabled: queryEnabled,
     retry: false,
     staleTime: 30_000,
     // Qoder 里 /login 换号也要跟上
-    refetchInterval: enabled ? 30_000 : false,
+    refetchInterval: queryEnabled ? 30_000 : false,
   });
 
   const mutation = useMutation({

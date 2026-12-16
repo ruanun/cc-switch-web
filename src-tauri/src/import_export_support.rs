@@ -4,7 +4,7 @@ use std::{fs, path::Path, sync::Arc};
 use crate::database::Database;
 use crate::error::AppError;
 
-pub use crate::commands::sync_support::import_database_with_sync;
+pub use crate::commands::sync_support::{import_database_with_sync, import_database_with_sync_in};
 
 pub fn default_sql_export_file_name() -> String {
     format!(

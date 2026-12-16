@@ -1,5 +1,6 @@
 import { invoke } from "@/lib/transport";
 import { isLinux } from "@/lib/platform";
+import { hasTauriIpc } from "@/lib/webMode";
 
 async function copyViaNative(text: string): Promise<void> {
   await invoke("copy_text_to_clipboard", { text });
@@ -13,14 +14,23 @@ async function copyViaWeb(text: string): Promise<void> {
 // 没有剪贴板管理器接手时（如 KDE Wayland）会“提示成功、剪贴板为空”，
 // 而且后端不报错，前端也就不会回落。GTK 会一直持有 WebView 写入的内容（#9384）。
 // macOS / Windows 仍先走后端，WebView 剪贴板在失去焦点等情况下会被拒绝。
+// Web 部署没有 Tauri IPC：静态路径直接走 navigator.clipboard，不再触达 invoke。
 export async function copyText(text: string): Promise<void> {
-  const [first, second] = isLinux()
-    ? [copyViaWeb, copyViaNative]
-    : [copyViaNative, copyViaWeb];
+  const inTauri = hasTauriIpc();
+  const [first, second] = !inTauri
+    ? [copyViaWeb, null]
+    : isLinux()
+      ? [copyViaWeb, copyViaNative]
+      : [copyViaNative, copyViaWeb];
   try {
     await first(text);
     return;
   } catch (firstError) {
+    if (!second) {
+      throw firstError instanceof Error
+        ? firstError
+        : new Error(String(firstError));
+    }
     try {
       await second(text);
       return;

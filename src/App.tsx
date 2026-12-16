@@ -118,8 +118,6 @@ import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
 import { proxyApi } from "@/lib/api/proxy";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
-import { LoginPage } from "@/components/LoginPage";
-import { useAuth } from "@/contexts/AuthContext";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
 import { Badge } from "@/components/ui/badge";
@@ -245,8 +243,6 @@ function App() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { hasUpdate } = useUpdate();
-  // Web 模式可选密码保护（fork web 适配）
-  const { isLoading: authLoading, isAuthenticated, authEnabled } = useAuth();
 
   const [activeApp, setActiveApp] = useState<AppId>(getInitialApp);
   const sharedFeatureApp = sharedFeatureAppOf(activeApp);
@@ -1994,24 +1990,8 @@ function App() {
     return isAppPage(currentView) ? renderAppPage() : renderGlobalPage();
   };
 
-  // Web 模式可选密码保护（fork web 适配，桌面模式 authEnabled 恒为 false 不生效）：
-  // 鉴权检查中显示加载态；开启且未登录时只渲染登录页
-  if (authLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-app">
-        <div className="flex flex-col items-center gap-4">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-500 border-t-transparent" />
-          <p className="text-sm text-fg-2">
-            {t("auth.checking", { defaultValue: "Checking authentication..." })}
-          </p>
-        </div>
-      </div>
-    );
-  }
-  if (authEnabled && !isAuthenticated) {
-    return <LoginPage />;
-  }
-
+  // Web 模式可选密码保护的渲染门在 AuthGate（AuthProvider 内）：未登录时 App 根本
+  // 不挂载，这里的查询 / 订阅 / WS 都不会发起；桌面模式 authEnabled 恒为 false 直通。
   return (
     <WindowControlsContext.Provider
       value={useAppWindowControls ? <WindowControls /> : null}

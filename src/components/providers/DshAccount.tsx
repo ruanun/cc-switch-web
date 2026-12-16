@@ -23,7 +23,12 @@ import { CardChipBadge } from "./ProviderCard";
 import { ProviderCardActions } from "./ProviderCardActions";
 import type { CardChip } from "./presentation";
 
-/** 授权中心和两个 DeepSeek Harness 供应商页共用一份查询：登录本来就是 Web / Desktop 共用的 */
+/**
+ * 授权中心和 DeepSeek Harness 供应商页共用一份查询。dsh_* 未在 Web dispatch 注册
+ * （命令读写服务器所在机器的登录态，对浏览器用户不成立），Web 模式下授权中心整组
+ * 隐藏（见 authSectionOrder 的 WEB_UNAVAILABLE_AUTH_TARGETS）、供应商页的查询也
+ * 用 enabled 守卫关掉，这里的查询实际只在桌面运行。
+ */
 export const DSH_ACCOUNT_STATUS_KEY = ["dsh-account-status"] as const;
 
 let dshForceRefreshEpoch = 0;
@@ -248,9 +253,9 @@ interface DshAccountLoginProps {
 }
 
 /**
- * 授权中心的 DeepSeek 账号组。登录和 DeepSeek Harness Web 走同一套浏览器授权，结果写进
- * `$DSH_HOME/.credentials.yaml`，Web 与 Desktop 共用（运行中的 DeepSeek Harness 会自动重新读取）；
- * 这里显示账号和余额，可以退出（两端同时退出）。
+ * 授权中心的 DeepSeek 账号组（Web 模式整组隐藏，见 authSectionOrder）：登录走同一套
+ * 浏览器授权，结果写进本机 `$DSH_HOME/.credentials.yaml`，运行中的 DeepSeek Harness
+ * 会自动重新读取；这里显示账号和余额，可以退出。
  */
 export function DshAccountLogin({ helpSide }: DshAccountLoginProps) {
   const { t } = useTranslation();

@@ -1254,7 +1254,11 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     switching: false,
     ...overrides,
   });
-  const build = (state = base(), providers = [wbCard("a", "u-1")]) => {
+  const build = (
+    state = base(),
+    providers = [wbCard("a", "u-1")],
+    webMode?: boolean,
+  ) => {
     const actions = {
       add: vi.fn(),
       remove: vi.fn(),
@@ -1268,6 +1272,7 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
       providers: [custom, ...providers],
       isInConfig: (p) => p.meta?.liveConfigManaged === true,
       workbuddyOfficial: state,
+      webMode,
       actions,
     });
     return { sections, actions };
@@ -1362,6 +1367,34 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     expect(button(unset, "none", "add").disabledReason).toBe(
       "workbuddy.official.unboundManaged",
     );
+  });
+
+  it("disables the add button entirely in web mode regardless of state", () => {
+    // workbuddy_account_* 未在 Web dispatch 注册：半可用流程整体挡住
+    expect(
+      button(build(base(), [wbCard("b", "u-2")], true).sections, "b", "add")
+        .disabledReason,
+    ).toBe("common.desktopOnly");
+    // 覆盖掉其它桌面端原因（运行中 / 账号已删）
+    expect(
+      button(
+        build(base({ running: true }), [wbCard("b", "u-2")], true).sections,
+        "b",
+        "add",
+      ).disabledReason,
+    ).toBe("common.desktopOnly");
+    expect(
+      button(
+        build(base(), [wbCard("gone", "u-9")], true).sections,
+        "gone",
+        "add",
+      ).disabledReason,
+    ).toBe("common.desktopOnly");
+    // 桌面端不传 webMode：保持原判定链
+    expect(
+      button(build(base(), [wbCard("b", "u-2")]).sections, "b", "add")
+        .disabledReason,
+    ).toBeUndefined();
   });
 });
 

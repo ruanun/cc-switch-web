@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { authApi } from "@/lib/api";
+import { isWebMode } from "@/lib/webMode";
 import { toast } from "@/lib/toast";
 import type { Provider } from "@/types";
 import type { CodebuddyAccountsState } from "@/components/providers/presentation";
@@ -56,6 +57,7 @@ export function useCodebuddyAccountSwitch() {
  * 供应商列表里 CodeBuddy 官方登录卡要的东西：授权中心收录的账号、CodeBuddy 现在登着的号
  * （和授权中心共用同一份查询，15 秒刷新一次，CLI 里 /login 换号也能跟上），以及卡片上的「添加」
  * （切到卡片绑定的账号；同一时间只有一张官方卡算「已添加」）。
+ * codebuddy_* 账号域未在 Web dispatch 放行（core 只处理 copilot + codex），查询只在桌面启用。
  */
 export function useCodebuddyOfficialCards(enabled: boolean): {
   state: CodebuddyAccountsState;
@@ -63,12 +65,13 @@ export function useCodebuddyOfficialCards(enabled: boolean): {
 } {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const queryEnabled = enabled && !isWebMode();
   const status = useQuery({
     queryKey: STATUS_KEY,
     queryFn: () => authApi.authGetStatus("codebuddy_oauth"),
-    enabled,
+    enabled: queryEnabled,
     staleTime: 30_000,
-    refetchInterval: enabled ? 15_000 : false,
+    refetchInterval: queryEnabled ? 15_000 : false,
   });
 
   const mutation = useMutation({

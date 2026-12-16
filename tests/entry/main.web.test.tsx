@@ -27,13 +27,21 @@ vi.mock("@/App", async () => {
   };
 });
 
-vi.mock("@/contexts/AuthContext", () => ({
-  AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
-
 vi.mock("@/contexts/UpdateContext", () => ({
   UpdateProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+
+// 真 AuthProvider + AuthGate 跑在测试里（不再 mock 掉）：鉴权关闭直接放行，
+// 顺带覆盖 main.tsx 新的挂载结构（gate 在 AuthProvider 内、包住 UpdateProvider/App）
+vi.mock("@/lib/api/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/auth")>();
+  return {
+    ...actual,
+    checkStatus: () => Promise.resolve({ enabled: false }),
+    checkSession: () => Promise.resolve({ valid: true }),
+    login: () => Promise.resolve({ success: false, error: "mock" }),
+  };
+});
 
 vi.mock("@/components/theme-provider", () => ({
   ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -57,7 +65,13 @@ describe("main web bootstrap", () => {
     document.body.className = "";
     localStorage.clear();
     localStorage.setItem("language", "zh");
-    invokeMock.mockResolvedValue(null);
+    // 认证放行后 AuthProvider 会发启动语言同步（get_settings）；给个合法 settings，
+    // 其余命令保持 null
+    invokeMock.mockImplementation((command: string) =>
+      command === "get_settings"
+        ? Promise.resolve({ language: "zh" })
+        : Promise.resolve(null),
+    );
     listenMock.mockResolvedValue(() => {});
   });
 
@@ -79,6 +93,12 @@ describe("main web bootstrap", () => {
 
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("get_init_error");
+    });
+
+    // 启动语言同步（settings 查询）只在认证放行后发（StartupLanguageSync 挂在 AuthGate
+    // 内部）：这里鉴权关闭放行，所以这条查询必须发出
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("get_settings");
     });
 
     const text = document.body.textContent ?? "";

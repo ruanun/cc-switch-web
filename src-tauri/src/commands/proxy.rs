@@ -48,11 +48,13 @@ pub async fn start_proxy_server(
 #[tauri::command]
 pub async fn stop_proxy_server(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let takeover = state.proxy_service.get_takeover_status().await?;
+    // agy 与 is_live_takeover_active 口径一致：agy 接管期间同样禁止停服
     if takeover.claude
         || takeover.codex
         || takeover.gemini
         || takeover.grokbuild
         || takeover.claude_desktop
+        || takeover.agy
     {
         return Err(
             "仍有应用处于代理接管状态，请先在设置中关闭对应应用接管后再停止本地路由。".to_string(),
@@ -141,17 +143,6 @@ pub async fn set_proxy_route(
 #[tauri::command]
 pub fn take_startup_attach_failures() -> Vec<crate::mode::controller::StartupAttachFailure> {
     crate::mode::controller::take_startup_attach_failures()
-}
-
-/// 设置里在路由和 Stack 之间换的时候：处于另一种模式（`stack` 为真是 Stack 模式）的
-/// Claude Code、Codex 先退回直连。返回退回直连的应用。
-#[cfg(feature = "desktop")]
-#[tauri::command]
-pub async fn exit_proxy_apps_in_mode(
-    state: tauri::State<'_, AppState>,
-    stack: bool,
-) -> Result<Vec<String>, String> {
-    crate::mode::controller::exit_apps_in_mode(state.inner(), stack).await
 }
 
 /// Stack 模型：名单里的每一家和它发布的模型 id，以及还在用旧模型列表的 Codex 客户端
