@@ -3,9 +3,8 @@ name: WSL2 Nightly
 # Runs the backend library tests with HOME and TEMP on a \\wsl.localhost (9P)
 # share. Run it by hand (workflow_dispatch) after WSL-related changes or before
 # a release; it no longer runs on a schedule because it mostly flagged new tests
-# that forgot the WSL skip guard, not product bugs. The per-PR gate in ci.yml
-# only runs the atomic-write contract test against the same WSL2-backed
-# environment.
+# that forgot the WSL skip guard, not product bugs. It is the only WSL2 surface
+# left: ci.yml no longer runs Windows/WSL2 jobs (the fork ships Web only).
 #
 # Windows cannot lock SQLite files on a 9P share. The app's database lives in
 # the Windows home unless the user explicitly overrides the app config dir, and
@@ -31,7 +30,6 @@ jobs:
     permissions:
       contents: read
     env:
-      # 与 ci.yml 的 backend-v3 缓存指纹对齐，确保直接复用 Windows 依赖缓存
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - name: Checkout
@@ -57,14 +55,14 @@ jobs:
           distribution: Ubuntu-24.04
           wsl-version: 2
 
-      # 只恢复不保存：夜间只编 lib 测试，若由它存进 main 的缓存，PR 的 Windows job 会精确命中
-      # 这份不完整的缓存。完整缓存由 ci.yml backend 矩阵的 Windows job 保存（同一个 shared-key）。
+      # ci.yml 已无 Windows job：本工作流是 Windows 依赖缓存的唯一读写方，
+      # 在 main 上运行时保存（后台只编 lib 测试，但缓存只含依赖，足够完整）。
       - name: Restore Rust dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri -> target
           shared-key: backend-v3
-          save-if: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
