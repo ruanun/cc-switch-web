@@ -43,6 +43,7 @@ GitHub Releases では Web ランタイムのみを公開します。
 
 - Windows: `.exe` をそのまま実行します。
 - Linux: 正式アセットは Ubuntu 20.04 上でビルドし、最低互換ラインを明示します。
+- systemd デプロイ: [docs/deploy-systemd.md](docs/deploy-systemd.md) を参照。
 
 ## ローカル開発
 

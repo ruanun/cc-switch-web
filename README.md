@@ -43,6 +43,7 @@ GitHub Releases publish the Web runtime only.
 
 - Windows: run the `.exe` directly in PowerShell or Command Prompt.
 - Linux: official assets are built on Ubuntu 20.04 to keep the minimum supported baseline explicit.
+- systemd deployment: see [docs/deploy-systemd.md](docs/deploy-systemd.md).
 
 ## Local Development
 

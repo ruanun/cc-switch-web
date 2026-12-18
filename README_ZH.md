@@ -43,6 +43,7 @@ GitHub Releases 仅发布 Web 运行版本。
 
 - Windows：直接在 PowerShell 或命令提示符中运行 `.exe`。
 - Linux：正式资产在 Ubuntu 20.04 上构建，用来显式保证最低兼容基线。
+- systemd 部署：见 [docs/deploy-systemd.md](docs/deploy-systemd.md)。
 
 ## 本地开发
 
