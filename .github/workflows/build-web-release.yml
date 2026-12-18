@@ -114,8 +114,8 @@ jobs:
             ca-certificates \
             curl \
             git \
-            pkg-config \
-            libssl-dev
+            perl \
+            pkg-config
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -170,7 +170,8 @@ jobs:
 
       - name: Build backend (Release mode)
         shell: bash
-        run: cargo build --release --manifest-path crates/server/Cargo.toml
+        # static-openssl：产物静态链接 OpenSSL，不依赖构建容器外的 libssl
+        run: cargo build --release --features static-openssl --manifest-path crates/server/Cargo.toml
 
       - name: Create release asset
         shell: bash
