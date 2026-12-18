@@ -545,6 +545,10 @@ context_window = 500000
     assert_eq!(current_id.as_deref(), Some("default"));
 }
 
+// 官方态「手动导入补官方条目并激活」只挂在桌面命令层（import_default_config_internal）。
+// headless（Web RPC）的手动导入走 service 层，官方态按设计报错——见 service 层注释。
+// 这两个测试断言桌面专属语义，headless 面不编译。
+#[cfg(feature = "desktop")]
 #[test]
 fn import_default_config_grokbuild_official_live_imports_official_as_current() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -625,6 +629,7 @@ fn startup_import_grokbuild_official_live_does_not_resurrect_official() {
     );
 }
 
+#[cfg(feature = "desktop")]
 #[test]
 fn import_default_config_grokbuild_broken_custom_live_still_errors() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
