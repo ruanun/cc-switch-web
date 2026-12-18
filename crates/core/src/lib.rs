@@ -349,7 +349,10 @@ pub fn switch_provider(ctx: &CoreContext, app: &str, id: &str) -> Result<bool, S
 /// 导入当前配置为默认供应商
 pub fn import_default_config(ctx: &CoreContext, app: &str) -> Result<bool, String> {
     let app_type = AppType::from_str(app).map_err(|e| e.to_string())?;
-    ProviderService::import_default_config(ctx.app_state(), app_type).map_err(|e| e.to_string())
+    // 手动导入编排与桌面命令层共用（GrokBuild 官方登录态补官方条目并激活）；
+    // 启动自动导入不经过这里。
+    ProviderService::import_default_config_manual(ctx.app_state(), app_type)
+        .map_err(|e| e.to_string())
 }
 
 /// 更新多个供应商的排序

@@ -425,23 +425,9 @@ pub fn import_default_config_test_hook(
     state: &AppState,
     app_type: AppType,
 ) -> Result<bool, AppError> {
-    let imported = ProviderService::import_default_config(state, app_type.clone())?;
-
-    if imported {
-        if state.db.should_auto_extract_config_snippet(&app_type)? {
-            match ProviderService::extract_common_config_snippet(state, app_type.clone()) {
-                Ok(snippet) if !snippet.is_empty() && snippet != "{}" => {
-                    let _ = state.db.set_config_snippet(&app_type, Some(snippet));
-                    let _ = state.db.set_config_snippet_cleared(&app_type, false);
-                }
-                _ => {}
-            }
-        }
-
-        ProviderService::migrate_legacy_common_config_usage_if_needed(state, app_type)?;
-    }
-
-    Ok(imported)
+    // 与桌面命令层同一手动导入编排（GrokBuild 官方态补官方条目等），
+    // 保证 headless 测试与 Web RPC 路径语义一致。
+    ProviderService::import_default_config_manual(state, app_type)
 }
 
 // v4 已移除按应用的默认成本倍率（Web dispatch 对旧 RPC 直接返回 null / no-op，
