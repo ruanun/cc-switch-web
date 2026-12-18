@@ -65,6 +65,14 @@ describe("CI backend wiring", () => {
       "--no-default-features --features headless,test-hooks",
     );
     expect(tests).toContain("--profile ci");
+
+    // Windows headless 面守门：交叉检查步骤必须存在且钉住同一 feature 面。
+    const winCheck = backendStep("Check Windows headless (cross-compile)").run!;
+    expect(winCheck).toContain("--target x86_64-pc-windows-gnu");
+    expect(winCheck).toContain(
+      "--no-default-features --features headless,test-hooks",
+    );
+    expect(winCheck).toContain("--all-targets");
   });
 
   it("keeps desktop and WSL platform machinery out of CI", () => {
