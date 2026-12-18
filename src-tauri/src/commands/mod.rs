@@ -161,16 +161,16 @@ where
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) use misc::tool_discovery::{cached_login_shell_path, merge_path_segments};
-#[cfg(not(target_os = "windows"))]
-pub(crate) use misc::tool_process::{
-    detected_tool_command, is_safe_tool_command_arg, locate_detected_tool,
-    run_detected_tool_command_with_timeout, terminate_child_tree, AGY_CONFIG_DIR_ENV,
-};
-#[cfg(not(target_os = "windows"))]
-pub(crate) use misc::tool_version::local_tool_version;
 
 // Shared CLI policy for native runtime callers outside the commands module.
-#[cfg(not(target_os = "windows"))]
+// fork：headless（Web runtime）在 Windows 上同样使用这几项（工具定位/执行、
+// agy CLI、claude 登录子进程整树终止）。各项在 tool_process/tool_discovery/
+// tool_version 内有按平台的实现（unix 走 libc 进程组，Windows 走 taskkill
+// 等），名字按目标平台解析；上面 unix-only 的登录 shell 项保持原门控不动。
 pub(crate) use misc::tool_discovery::{agy_installation_is_runnable, CliLookupError};
-#[cfg(not(target_os = "windows"))]
-pub(crate) use misc::tool_process::{locate_cli_for_cc_switch_typed, CommandDeadline};
+pub(crate) use misc::tool_process::{
+    detected_tool_command, is_safe_tool_command_arg, locate_cli_for_cc_switch_typed,
+    locate_detected_tool, run_detected_tool_command_with_timeout, terminate_child_tree,
+    CommandDeadline, AGY_CONFIG_DIR_ENV,
+};
+pub(crate) use misc::tool_version::local_tool_version;
