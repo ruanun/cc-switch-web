@@ -30,6 +30,7 @@ jobs:
       # 会跑全量前端检查与测试，不需要再单独起轻量 job。
       frontend: ${{ steps.filter.outputs.frontend || 'true' }}
       backend: ${{ steps.scope.outputs.backend }}
+      web: ${{ steps.filter.outputs.web || 'true' }}
       wsl: ${{ steps.scope.outputs.wsl }}
       macos_full: ${{ steps.scope.outputs.macos_full }}
       macos_clippy: ${{ steps.scope.outputs.macos_clippy }}
@@ -75,6 +76,23 @@ jobs:
               - "tests/fixtures/**"
               - "rust-toolchain.toml"
               - ".github/workflows/ci.yml"
+            # Web runtime（fork 专属）：crates 门面/服务器、headless 双臂编译、嵌入 dist。
+            # src-tauri/src/lib.rs 收敛在内是因为 WEB_COMPAT_TAURI_COMMANDS 列表驱动一致性测试。
+            web:
+              - "crates/**"
+              - "src-tauri/src/lib.rs"
+              - "src-tauri/Cargo.toml"
+              - "src-tauri/Cargo.lock"
+              - "src-tauri/build.rs"
+              - "rust-toolchain.toml"
+              - ".github/workflows/ci.yml"
+              - "package.json"
+              - "pnpm-lock.yaml"
+              - "src/**"
+              - "tests/**"
+              - "vite.config.ts"
+              - "vitest.config.ts"
+              - "vitest.workspace.ts"
             wsl:
               - "src-tauri/src/commands/tool_process.rs"
               - "src-tauri/src/config.rs"
@@ -608,10 +626,81 @@ jobs:
   # 分支保护里唯一的必过检查。各 job 按路径分流会被跳过，不能逐个设成必过（被跳过的永远等不到结果），
   # 所以由这个 job 汇总：每个上游 job 要么成功、要么被跳过，失败或取消即拦下。
   # if: always() 不能去掉：没有它，上游一失败这里就被跳过，而跳过在 GitHub 看来等于通过。
+  web-runtime:
+    name: Web Runtime Checks
+    runs-on: ubuntu-22.04
+    needs: changes
+    # crates 门面/服务器、headless 双臂、嵌入 dist——backend 或 web 任一命中即跑
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.backend == 'true'
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # rust-toolchain.toml 是编译器版本的唯一来源（与 backend job 同约定）
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+
+      - name: Install Linux system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 只缓存依赖；headless 臂依赖图不带 tauri/gtk，与桌面臂（backend-v3）分开缓存
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: |
+            src-tauri -> target
+            crates/server -> target
+          shared-key: web-runtime-v1
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # rust-embed 在编译期嵌入 dist：先构建真实 dist 再 cargo check
+      - name: Build web dist
+        run: pnpm build:web
+
+      - name: Check core + server (Web RPC 门面与服务器)
+        run: cargo check -p cc-switch-core -p cc-switch-server --manifest-path crates/server/Cargo.toml
+
+      - name: Check headless bins
+        run: cargo check --manifest-path src-tauri/Cargo.toml --no-default-features --features headless
+
+      - name: Check headless tests
+        run: cargo check --manifest-path src-tauri/Cargo.toml --no-default-features --features headless,test-hooks --tests
+
+      - name: RPC consistency tests (invoke × dispatch × 桌面专属白名单三方对齐)
+        run: cargo test -p cc-switch-server --test tauri_rpc_consistency --manifest-path crates/server/Cargo.toml
+
   ci-gate:
     name: CI gate
     runs-on: ubuntu-latest
-    needs: [changes, frontend, frontend-tests, readme-parity, frontend-contracts, backend]
+    needs: [changes, frontend, frontend-tests, readme-parity, frontend-contracts, backend, web-runtime]
     if: always()
     permissions: {}
     steps:
