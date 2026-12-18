@@ -110,12 +110,7 @@ describe("ImportExportSection Component", () => {
   });
 
   it("shows exporting text and disables export button during export", () => {
-    render(
-      <ImportExportSection
-        {...baseProps}
-        isExporting
-      />,
-    );
+    render(<ImportExportSection {...baseProps} isExporting />);
 
     expect(
       screen.getByRole("button", { name: "settings.exporting" }),

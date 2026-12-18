@@ -313,7 +313,8 @@ function App() {
   // 窗口按钮是桌面物理窗口操作，Web 模式（浏览器自带标题栏）不显示。
   const useAppWindowControls =
     isDesktopRuntime() &&
-    (isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false)));
+    (isWindows() ||
+      (isLinux() && (settingsData?.useAppWindowControls ?? false)));
   const visibleApps = useMemo<VisibleApps>(
     () => ({
       ...DEFAULT_VISIBLE_APPS,
@@ -499,11 +500,14 @@ function App() {
     // add_provider_to_live_config 未在 Web dispatch 注册：写的是服务器上的
     // CLI 配置，对浏览器用户不成立，提示而不是报错
     if (isWebMode()) {
-      toast.info(t("common.desktopOnly", { defaultValue: "该操作仅桌面版可用" }), {
-        description: t("common.desktopOnlyDetail", {
-          defaultValue: "「添加到配置」需要在本机运行 CC Switch 桌面版。",
-        }),
-      });
+      toast.info(
+        t("common.desktopOnly", { defaultValue: "该操作仅桌面版可用" }),
+        {
+          description: t("common.desktopOnlyDetail", {
+            defaultValue: "「添加到配置」需要在本机运行 CC Switch 桌面版。",
+          }),
+        },
+      );
       return;
     }
     try {

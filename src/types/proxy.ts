@@ -1,5 +1,3 @@
-
-
 // 熔断器相关类型（fork 保留：故障转移面板使用）
 export interface CircuitBreakerConfig {
   failureThreshold: number;

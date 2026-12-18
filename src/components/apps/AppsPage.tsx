@@ -667,42 +667,44 @@ export function AppsPage() {
       !isDesktopRuntime() ? null : (
         <AppRow
           key="claude-desktop"
-        app="claude-desktop"
-        name={
-          <span className="truncate">{APP_DISPLAY_NAME["claude-desktop"]}</span>
-        }
-        meta={
-          officialClaude && (
-            <span className="truncate font-mono" title={officialClaude.path}>
-              {officialClaude.path}
+          app="claude-desktop"
+          name={
+            <span className="truncate">
+              {APP_DISPLAY_NAME["claude-desktop"]}
             </span>
-          )
-        }
-        version={
-          officialClaude ? (
-            <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-              {officialClaude.version ?? t("appsPage.detectedInstalled")}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-              {desktopStatus?.supported === false
-                ? t("appsPage.desktopUnsupported")
-                : desktopStatus?.configured
-                  ? t("appsPage.desktopConnected")
-                  : notConnectedLabel(section)}
-              <HelpTip title={APP_DISPLAY_NAME["claude-desktop"]} align="end">
-                {t("appsPage.desktopHelp")}
-              </HelpTip>
-            </span>
-          )
-        }
-        action={
-          !officialClaude &&
-          !isDesktopStatusPending &&
-          !desktopStatus?.installed &&
-          desktopInstallButton("claude-desktop")
-        }
-        visibility={visibilitySwitch("claude-desktop")}
+          }
+          meta={
+            officialClaude && (
+              <span className="truncate font-mono" title={officialClaude.path}>
+                {officialClaude.path}
+              </span>
+            )
+          }
+          version={
+            officialClaude ? (
+              <span className="font-mono text-body font-medium tabular-nums text-fg-1">
+                {officialClaude.version ?? t("appsPage.detectedInstalled")}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+                {desktopStatus?.supported === false
+                  ? t("appsPage.desktopUnsupported")
+                  : desktopStatus?.configured
+                    ? t("appsPage.desktopConnected")
+                    : notConnectedLabel(section)}
+                <HelpTip title={APP_DISPLAY_NAME["claude-desktop"]} align="end">
+                  {t("appsPage.desktopHelp")}
+                </HelpTip>
+              </span>
+            )
+          }
+          action={
+            !officialClaude &&
+            !isDesktopStatusPending &&
+            !desktopStatus?.installed &&
+            desktopInstallButton("claude-desktop")
+          }
+          visibility={visibilitySwitch("claude-desktop")}
         />
       )
     ) : (
@@ -2101,17 +2103,18 @@ function ToolRow({
                 </DropdownMenuItem>
               )}
               {/* prepare_tool_uninstall 探测本机安装位置，Web 部署不显示卸载入口 */}
-              {!isDesktopRuntime() && (canUninstall || busyAction === "uninstall") ? null : (
-                (canUninstall || busyAction === "uninstall") && (
-                  <DropdownMenuItem
-                    onSelect={() => onUninstall(tool)}
-                    className="text-danger-text focus:text-danger-text"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {t("settings.toolUninstall")}
-                  </DropdownMenuItem>
-                )
-              )}
+              {!isDesktopRuntime() &&
+              (canUninstall || busyAction === "uninstall")
+                ? null
+                : (canUninstall || busyAction === "uninstall") && (
+                    <DropdownMenuItem
+                      onSelect={() => onUninstall(tool)}
+                      className="text-danger-text focus:text-danger-text"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("settings.toolUninstall")}
+                    </DropdownMenuItem>
+                  )}
             </DropdownMenuContent>
           </DropdownMenu>
         )

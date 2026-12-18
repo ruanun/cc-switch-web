@@ -1,5 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/platform/bootstrap.{tauri,web}.ts",
+    "src/lib/transport/transport.impl.{tauri,web}.ts"
+  ],
   "ignoreExportsUsedInFile": true,
   "ignore": ["src/components/ui/**"],
   "ignoreDependencies": ["@vitest/coverage-v8"]

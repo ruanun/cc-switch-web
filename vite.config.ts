@@ -64,7 +64,12 @@ function getVendorChunkName(id: string): string | undefined {
   }
 
   for (const [chunkName, packages] of Object.entries(VENDOR_CHUNK_GROUPS)) {
-    if (packages.some((pkgPrefix) => packageName === pkgPrefix || packageName.startsWith(`${pkgPrefix}/`))) {
+    if (
+      packages.some(
+        (pkgPrefix) =>
+          packageName === pkgPrefix || packageName.startsWith(`${pkgPrefix}/`),
+      )
+    ) {
       return `vendor-${chunkName}`;
     }
   }
@@ -122,6 +127,13 @@ export default defineConfig(({ command, mode }) => {
       outDir: "../dist",
       emptyOutDir: true,
       rollupOptions: {
+        // 托盘面板是桌面版单独入口，不加载主界面；Web 构建只需要主界面
+        ...(!isWebMode && {
+          input: {
+            main: path.resolve(__dirname, "src/index.html"),
+            "tray-panel": path.resolve(__dirname, "src/tray-panel.html"),
+          },
+        }),
         output: {
           manualChunks(id) {
             return getAppChunkName(id) ?? getVendorChunkName(id);
@@ -150,10 +162,6 @@ export default defineConfig(({ command, mode }) => {
         "@platform/transport-impl": path.resolve(
           __dirname,
           `./src/lib/transport/transport.impl.${platformSuffix}.ts`,
-        ),
-        "@platform/platform-paths-impl": path.resolve(
-          __dirname,
-          `./src/lib/platform-paths.${platformSuffix}.ts`,
         ),
       },
     },

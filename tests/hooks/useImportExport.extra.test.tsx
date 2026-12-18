@@ -27,7 +27,8 @@ vi.mock("@/lib/api/settings", () => ({
     importConfigFromUpload: (...args: unknown[]) => importUploadMock(...args),
     saveFileDialog: (...args: unknown[]) => saveFileDialogMock(...args),
     exportConfigToFile: (...args: unknown[]) => exportConfigMock(...args),
-    exportConfigForDownload: (...args: unknown[]) => exportDownloadMock(...args),
+    exportConfigForDownload: (...args: unknown[]) =>
+      exportDownloadMock(...args),
   },
   buildDefaultExportFileName: () => "cc-switch-export-test.sql",
 }));
@@ -69,9 +70,13 @@ describe("useImportExport Hook (web mode)", () => {
       success: true,
       backupId: "backup-web-1",
     });
-    const file = new File(["-- CC Switch SQLite 导出\nSELECT 1;"], "config.sql", {
-      type: "application/sql",
-    });
+    const file = new File(
+      ["-- CC Switch SQLite 导出\nSELECT 1;"],
+      "config.sql",
+      {
+        type: "application/sql",
+      },
+    );
 
     const { result } = renderHook(() => useImportExport());
 
@@ -92,7 +97,9 @@ describe("useImportExport Hook (web mode)", () => {
   });
 
   it("resetStatus clears errors but preserves selected upload file", async () => {
-    const file = new File(["broken"], "broken.sql", { type: "application/sql" });
+    const file = new File(["broken"], "broken.sql", {
+      type: "application/sql",
+    });
     importUploadMock.mockResolvedValue({ success: false, message: "broken" });
     const { result } = renderHook(() => useImportExport());
 

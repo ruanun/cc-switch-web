@@ -571,9 +571,7 @@ export const handlers = [
     }),
   ),
   // v4 新增的桌面探测命令：测试环境统一按「未安装」应答
-  http.post(`${TAURI_ENDPOINT}/is_desktop_app_installed`, () =>
-    success(false),
-  ),
+  http.post(`${TAURI_ENDPOINT}/is_desktop_app_installed`, () => success(false)),
   http.post(`${TAURI_ENDPOINT}/get_config_status`, () =>
     success({ exists: false, path: "" }),
   ),

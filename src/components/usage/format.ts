@@ -18,17 +18,6 @@ export function parseFiniteNumber(value: unknown): number | null {
   return null;
 }
 
-/** 固定美元格式（Web 用量汇总卡片用；库里一律存美元）。 */
-export function fmtUsd(
-  value: unknown,
-  digits: number,
-  fallback: string = "--",
-): string {
-  const num = parseFiniteNumber(value);
-  if (num == null) return fallback;
-  return `$${num.toFixed(digits)}`;
-}
-
 export function fmtInt(
   value: unknown,
   locale?: string,
