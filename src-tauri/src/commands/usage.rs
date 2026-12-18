@@ -4,9 +4,9 @@ use crate::database::Database;
 use crate::error::AppError;
 use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncState};
 use crate::services::usage_stats::*;
-use std::sync::Arc;
 #[cfg(feature = "desktop")]
 use crate::store::AppState;
+use std::sync::Arc;
 #[cfg(feature = "desktop")]
 use tauri::State;
 

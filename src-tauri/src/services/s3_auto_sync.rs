@@ -23,15 +23,15 @@ use tokio::sync::mpsc::{channel, Sender};
 #[cfg(feature = "desktop")]
 use serde_json::Value;
 
-#[cfg(not(feature = "desktop"))]
-use crate::services::sync_protocol::{run_with_sync_lock, should_trigger_auto_sync_for_table};
 #[cfg(feature = "desktop")]
 use crate::database::Database;
 use crate::error::AppError;
 use crate::services::s3_sync;
-use crate::settings::{self, S3SyncSettings};
+#[cfg(not(feature = "desktop"))]
+use crate::services::sync_protocol::{run_with_sync_lock, should_trigger_auto_sync_for_table};
 #[cfg(feature = "desktop")]
 use crate::settings::WebDavSyncStatus;
+use crate::settings::{self, S3SyncSettings};
 
 // ==================== Headless (Web runtime) 回调与独立 worker ====================
 // fork 独有：桌面构建走上方共享 worker；headless 构建无 tauri::AppHandle，
@@ -45,12 +45,12 @@ const MAX_AUTO_SYNC_WAIT_MS: u64 = 10_000;
 #[cfg(not(feature = "desktop"))]
 static DB_CHANGE_TX: OnceLock<Sender<String>> = OnceLock::new();
 #[cfg(not(feature = "desktop"))]
-static HEADLESS_STATUS_CALLBACK: OnceLock<RwLock<Option<HeadlessStatusCallback>>> =
-    OnceLock::new();
+static HEADLESS_STATUS_CALLBACK: OnceLock<RwLock<Option<HeadlessStatusCallback>>> = OnceLock::new();
 #[cfg(not(feature = "desktop"))]
 static AUTO_SYNC_SUPPRESS_DEPTH: AtomicUsize = AtomicUsize::new(0);
 
 /// headless（Web 服务器）模式下接收 S3 自动同步状态更新的回调。
+#[cfg(not(feature = "desktop"))]
 pub type HeadlessStatusCallback = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
 
 #[cfg(not(feature = "desktop"))]

@@ -81,19 +81,17 @@ impl ToolLifecycleProgress {
         let _ = app;
         Self::with_sink(
             tools,
-            Arc::new(|payload| {
-                match payload.stage {
-                    ToolLifecycleStage::Queued => {
-                        log::info!(
-                            "[tool-lifecycle] {:?} 排队等待前一个写入结束",
-                            payload.tools
-                        )
-                    }
-                    ToolLifecycleStage::Running => {
-                        log::info!("[tool-lifecycle] {:?} 开始执行", payload.tools)
-                    }
-                    ToolLifecycleStage::Output => {}
+            Arc::new(|payload| match payload.stage {
+                ToolLifecycleStage::Queued => {
+                    log::info!(
+                        "[tool-lifecycle] {:?} 排队等待前一个写入结束",
+                        payload.tools
+                    )
                 }
+                ToolLifecycleStage::Running => {
+                    log::info!("[tool-lifecycle] {:?} 开始执行", payload.tools)
+                }
+                ToolLifecycleStage::Output => {}
             }),
         )
     }

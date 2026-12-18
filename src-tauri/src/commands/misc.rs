@@ -1692,8 +1692,12 @@ pub async fn run_tool_lifecycle_action(
             move || queued.queued(),
             move |_| {
                 progress.running();
-                let command_line =
-                    build_tool_lifecycle_command(&requested, action, wsl_shell_by_tool.as_ref(), None)?;
+                let command_line = build_tool_lifecycle_command(
+                    &requested,
+                    action,
+                    wsl_shell_by_tool.as_ref(),
+                    None,
+                )?;
                 run_tool_lifecycle_silently(&command_line, label, &progress)
             },
         )

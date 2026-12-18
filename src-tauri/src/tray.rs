@@ -24,7 +24,6 @@ use tauri::{Emitter, Manager};
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::provider::{PaceWindow, Provider};
-use crate::provider_kind::ProviderKind;
 use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
 
@@ -1575,7 +1574,7 @@ fn cached_usage_view(
 // ─── 「需要路由」判定（镜像前端 `providerNeedsRouting`）──────────────────────────────
 
 // 路由策略判定已抽到无 tauri 依赖的 `routing_policy.rs`（headless/Web 侧也要用）
-use crate::routing_policy::{codex_wire_api, is_official_account, provider_needs_routing};
+use crate::routing_policy::{is_official_account, provider_needs_routing};
 
 /// 官方订阅不经过路由（Codex 官方卡除外）：路由 / 聚合下不能选。
 fn blocked_from_routing(app: &AppType, provider: &Provider) -> bool {

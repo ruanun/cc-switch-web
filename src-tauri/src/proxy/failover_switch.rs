@@ -134,6 +134,7 @@ impl FailoverSwitchManager {
         result
     }
 
+    #[cfg_attr(not(feature = "desktop"), allow(unused_variables))]
     async fn do_switch(
         &self,
         app_handle: Option<&UiAppHandle>,
@@ -154,8 +155,7 @@ impl FailoverSwitchManager {
         #[cfg(feature = "desktop")]
         let app_state = app_handle.and_then(|app| app.try_state::<AppState>());
         #[cfg(feature = "desktop")]
-        let app_state_ref: Option<&AppState> =
-            app_state.as_ref().map(|state| state.inner());
+        let app_state_ref: Option<&AppState> = app_state.as_ref().map(|state| state.inner());
         #[cfg(not(feature = "desktop"))]
         let app_state_ref: Option<&AppState> = None;
         let headless_state = if app_state_ref.is_none() {

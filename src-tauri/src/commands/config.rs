@@ -7,9 +7,9 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::app_config::AppType;
 use crate::codex_config;
-use crate::config::{self};
 #[cfg(feature = "desktop")]
 use crate::config::ConfigStatus;
+use crate::config::{self};
 #[cfg(feature = "desktop")]
 use crate::store::AppState;
 

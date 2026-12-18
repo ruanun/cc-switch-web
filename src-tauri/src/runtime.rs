@@ -30,7 +30,7 @@ pub(crate) fn block_on<F: std::future::Future>(fut: F) -> F::Output {
 #[cfg(feature = "desktop")]
 #[allow(dead_code)]
 pub(crate) fn handle() -> tokio::runtime::Handle {
-    tauri::async_runtime::handle()
+    tauri::async_runtime::handle().inner().clone()
 }
 
 #[cfg(not(feature = "desktop"))]

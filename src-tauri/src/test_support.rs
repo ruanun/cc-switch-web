@@ -107,6 +107,7 @@ pub(crate) fn dir_holds_file_with(dir: &Path, bytes: &[u8]) -> bool {
 /// （生产代码对 `notify_log_recorded` 的全部调用点都挂了 `note_dispatch`，
 /// 两边计数一一对应）。`take()` 返回自上次调用以来的派发次数并清零。
 pub(crate) mod usage_notify {
+    #[cfg(not(feature = "desktop"))]
     use std::sync::atomic::{AtomicU32, Ordering};
 
     #[cfg(not(feature = "desktop"))]

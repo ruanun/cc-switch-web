@@ -313,9 +313,8 @@ pub async fn run_periodic_session_usage_sync(db: std::sync::Arc<Database>) {
     // 首次同步（含费用回填）
     run_sync(db.clone(), true).await;
 
-    let mut interval = tokio::time::interval(std::time::Duration::from_secs(
-        SESSION_SYNC_INTERVAL_SECS,
-    ));
+    let mut interval =
+        tokio::time::interval(std::time::Duration::from_secs(SESSION_SYNC_INTERVAL_SECS));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     interval.tick().await; // skip immediate first tick
     loop {

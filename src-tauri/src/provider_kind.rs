@@ -146,9 +146,11 @@ mod tests {
     /// Production code before the first `#[cfg(test)]`; test fixtures may
     /// still build providers with raw `providerType` strings.
     fn production_part(source: &str) -> &str {
-        source
+        // 匹配 `#[cfg(test)]` 与 `#[cfg(all(test, ...))]`（如 desktop-only 测试模块）。
+        let end = source
             .find("#[cfg(test)]")
-            .map_or(source, |end| &source[..end])
+            .or_else(|| source.find("#[cfg(all(test,"));
+        end.map_or(source, |end| &source[..end])
     }
 
     fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

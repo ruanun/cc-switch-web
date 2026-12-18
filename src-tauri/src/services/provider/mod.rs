@@ -3695,10 +3695,8 @@ wire_api = "responses"
             assert!(crate::codex_config::get_codex_auth_path().exists());
             assert!(crate::codex_config::codex_managed_oauth_live_auth_marker_exists());
 
-            crate::runtime::block_on(
-                state.codex_oauth_manager.remove_account("acct-managed"),
-            )
-            .expect("remove managed account");
+            crate::runtime::block_on(state.codex_oauth_manager.remove_account("acct-managed"))
+                .expect("remove managed account");
             assert!(
                 !crate::codex_config::get_codex_auth_path().exists(),
                 "removing the active account must delete its refreshable live auth"
@@ -3738,10 +3736,7 @@ wire_api = "responses"
                 .expect("logout all managed accounts");
             assert!(!crate::codex_config::get_codex_auth_path().exists());
             assert!(!crate::codex_config::codex_managed_oauth_live_auth_marker_exists());
-            assert!(
-                crate::runtime::block_on(state.codex_oauth_manager.list_accounts())
-                    .is_empty()
-            );
+            assert!(crate::runtime::block_on(state.codex_oauth_manager.list_accounts()).is_empty());
         });
     }
 
@@ -3970,13 +3965,12 @@ wire_api = "responses"
                     .unwrap();
                 ProviderService::switch(state, AppType::Codex, &current.id).unwrap();
                 if logout_all {
-                    crate::runtime::block_on(
-                        crate::commands::logout_codex_oauth_with_switch_lock(state),
-                    )
+                    crate::runtime::block_on(crate::commands::logout_codex_oauth_with_switch_lock(
+                        state,
+                    ))
                     .unwrap();
                 } else {
-                    crate::runtime::block_on(remove_codex_account(state, "acct-old"))
-                        .unwrap();
+                    crate::runtime::block_on(remove_codex_account(state, "acct-old")).unwrap();
                 }
                 if logout_all {
                     for id in ["current", "legacy"] {
@@ -4352,10 +4346,7 @@ wire_api = "responses"
                     .expect("removal should finish after lock release")
                     .expect("remove managed account");
             });
-            assert!(
-                crate::runtime::block_on(state.codex_oauth_manager.list_accounts())
-                    .is_empty()
-            );
+            assert!(crate::runtime::block_on(state.codex_oauth_manager.list_accounts()).is_empty());
         });
     }
 
@@ -4414,10 +4405,7 @@ wire_api = "responses"
                     .expect("logout managed accounts");
             });
 
-            assert!(
-                crate::runtime::block_on(state.codex_oauth_manager.list_accounts())
-                    .is_empty()
-            );
+            assert!(crate::runtime::block_on(state.codex_oauth_manager.list_accounts()).is_empty());
             assert!(
                 !crate::codex_config::get_codex_auth_path().exists(),
                 "logout must clear the active managed live auth"

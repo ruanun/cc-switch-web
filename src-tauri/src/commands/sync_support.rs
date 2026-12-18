@@ -153,11 +153,10 @@ pub(crate) async fn sync_download<B: SyncBackend>(state: &AppState) -> Result<Va
         |result| async move {
             // headless（Web runtime）下没有 tauri，统一用 tokio 的 spawn_blocking
             // （桌面端 tauri::async_runtime 本就是 tokio 封装，行为一致）。
-            let post_sync_result = tokio::task::spawn_blocking(move || {
-                run_post_import_sync(&app_state_for_sync)
-            })
-            .await
-            .map_err(|e| e.to_string());
+            let post_sync_result =
+                tokio::task::spawn_blocking(move || run_post_import_sync(&app_state_for_sync))
+                    .await
+                    .map_err(|e| e.to_string());
             Ok((result, post_sync_result))
         },
     )
@@ -287,10 +286,7 @@ pub fn success_payload_with_warning(backup_id: String, warning: Option<String>) 
 /// SQL 导入 + 导入后同步，贯穿调用方的真实 [`AppState`]：`run_post_import_sync`
 /// 的 live 同步与 `usage_cache.invalidate_all()` 打在常驻状态上，与切换锁、
 /// 运行中的代理服务共享同一份 usage 缓存（桌面导入路径用这个变体）。
-pub fn import_database_with_sync_in<F>(
-    app_state: &AppState,
-    import: F,
-) -> Result<Value, AppError>
+pub fn import_database_with_sync_in<F>(app_state: &AppState, import: F) -> Result<Value, AppError>
 where
     F: FnOnce(&Database) -> Result<String, AppError>,
 {

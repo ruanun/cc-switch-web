@@ -8,6 +8,8 @@ use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 
 #[cfg(feature = "desktop")]
+use crate::commands::sync_support::{post_sync_warning_from_result, run_post_import_sync};
+#[cfg(feature = "desktop")]
 use crate::database::backup::BackupEntry;
 #[cfg(feature = "desktop")]
 use crate::database::Database;
@@ -21,8 +23,6 @@ use crate::services::provider::ProviderService;
 use crate::services::skill::skill_state_write_guard;
 #[cfg(feature = "desktop")]
 use crate::store::AppState;
-#[cfg(feature = "desktop")]
-use crate::commands::sync_support::{post_sync_warning_from_result, run_post_import_sync};
 
 use crate::services::sync_protocol::sync_mutex;
 

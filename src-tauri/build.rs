@@ -1,9 +1,5 @@
 fn main() {
-    #[cfg(not(feature = "desktop"))]
-    {
-        return;
-    }
-
+    // headless（Web runtime）无 tauri 资源构建；桌面面才需要 tauri_build。
     #[cfg(feature = "desktop")]
     desktop_build();
 }

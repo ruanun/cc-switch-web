@@ -119,11 +119,6 @@ pub(crate) fn is_auto_sync_suppressed() -> bool {
 #[cfg(not(feature = "desktop"))]
 #[allow(dead_code)]
 pub fn notify_db_changed(table: &str) {
-    if is_auto_sync_suppressed() {
-        return;
-    }
-    if !should_trigger_auto_sync_for_table(table) {
-        return;
-    }
-    // No worker consumes WebDAV signals in headless mode (S3-only, matching the fork).
+    // 判定保留纯函数调用（与桌面分支对齐），结果在 headless 下无消费方。
+    let _ = !is_auto_sync_suppressed() && should_trigger_auto_sync_for_table(table);
 }

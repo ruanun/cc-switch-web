@@ -101,10 +101,7 @@ impl ProxyService {
         });
     }
 
-    pub async fn lock_switch_for_app(
-        &self,
-        app_type: &str,
-    ) -> tokio::sync::OwnedMutexGuard<()> {
+    pub async fn lock_switch_for_app(&self, app_type: &str) -> tokio::sync::OwnedMutexGuard<()> {
         self.switch_locks.lock_for_app(app_type).await
     }
 
@@ -244,6 +241,7 @@ impl ProxyService {
         }
     }
 
+    #[cfg_attr(not(feature = "desktop"), allow(unused_variables))]
     pub(crate) async fn emit(&self, event: &str, payload: Value) {
         #[cfg(feature = "desktop")]
         if let Some(handle) = self.app_handle.read().await.as_ref() {

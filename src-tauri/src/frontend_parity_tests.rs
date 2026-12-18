@@ -204,23 +204,22 @@ fn backend_constants_match_shared_fixture() {
             (ua.to_string(), json!(valid))
         })
         .collect();
-    #[cfg(feature = "desktop")]
+    // TRAY_APPS 本就是 AppType::ALL 的收集（无 tauri 依赖）；路由判定在无 tauri 的
+    // routing_policy.rs。桌面/headless 两侧生成同一份内容，fixture 与 cfg 无关。
     let routing: Vec<Value> = routing_cards()
         .into_iter()
         .map(|(name, card)| {
             let provider: crate::provider::Provider = serde_json::from_value(card.clone()).unwrap();
-            let by_app: Map<String, Value> = crate::tray::TRAY_APPS
+            let by_app: Map<String, Value> = AppType::ALL
                 .iter()
                 .map(|app| {
-                    let needs = crate::tray::provider_needs_routing(app, &provider);
+                    let needs = crate::routing_policy::provider_needs_routing(app, &provider);
                     (app.as_str().to_string(), json!(needs))
                 })
                 .collect();
             json!({"name": name, "provider": card, "needsRouting": by_app})
         })
         .collect();
-    #[cfg(not(feature = "desktop"))]
-    let routing: Vec<Value> = Vec::new();
     let app_order: Vec<Value> = APP_ORDER_SAMPLES
         .iter()
         .map(|saved| {

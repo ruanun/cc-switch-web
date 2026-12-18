@@ -2433,12 +2433,15 @@ impl RequestForwarder {
         });
 
         // Codex OAuth 需要注入的 ChatGPT-Account-Id（在动态 token 获取期间填充）
+        #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
         let mut codex_oauth_account_id: Option<String> = None;
+        #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
         let mut should_send_codex_oauth_session_headers = false;
 
         // 获取认证头（提前准备，用于内联替换），同时保留仅用于日志脱敏的
         // 精确认证材料。实际日志永远不输出这些值。
         let mut log_secrets: Vec<String> = Vec::new();
+        #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
         let mut auth_headers = if let Some(mut auth) = adapter.extract_auth(provider) {
             // GitHub Copilot 特殊处理：从 CopilotAuthManager 获取真实 token
             // （headless/Web runtime 没有托盘与 OAuth 状态，OAuth 托管账号不支持透传，跳过）

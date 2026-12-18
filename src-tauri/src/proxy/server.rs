@@ -75,11 +75,7 @@ impl ProxyState {
 
 impl ProxyServer {
     #[cfg(test)]
-    pub fn new(
-        config: ProxyConfig,
-        db: Arc<Database>,
-        app_handle: Option<UiAppHandle>,
-    ) -> Self {
+    pub fn new(config: ProxyConfig, db: Arc<Database>, app_handle: Option<UiAppHandle>) -> Self {
         Self::new_with_failover_state(config, db, app_handle, None)
     }
 

@@ -63,10 +63,10 @@ mod provider;
 mod provider_kind;
 mod proxy;
 // 路由策略判定（桌面托盘与 headless/Web 共用，无 tauri 依赖）
-mod routing_policy;
 mod qoder_accounts;
 pub mod qoder_config;
 pub mod qoder_models;
+mod routing_policy;
 mod runtime;
 mod services;
 mod session_manager;
@@ -105,7 +105,6 @@ pub use codex_config::{
 };
 #[cfg(feature = "desktop")]
 pub use commands::open_provider_terminal;
-pub use services::model_pricing::ModelPricingInfo;
 #[allow(ambiguous_glob_reexports)]
 pub use commands::*;
 pub use config::{
@@ -121,9 +120,8 @@ pub use deeplink::{
     import_skill_from_deeplink, parse_and_merge_config, parse_deeplink_url, DeepLinkImportRequest,
 };
 pub use error::AppError;
-pub use hermes_config::{HermesMemoryLimits, HermesModelConfig, HermesWriteOutcome, MemoryKind};
 pub use grok_config::{get_grok_config_dir, get_grok_config_path};
-pub use pi_config::{get_pi_agent_dir, get_pi_models_path};
+pub use hermes_config::{HermesMemoryLimits, HermesModelConfig, HermesWriteOutcome, MemoryKind};
 pub use import_export_support::*;
 pub use init_status::SkillsMigrationPayload;
 pub use mcp::{
@@ -132,6 +130,7 @@ pub use mcp::{
     remove_server_from_grokbuild, sync_single_server_to_claude, sync_single_server_to_codex,
     sync_single_server_to_gemini, sync_single_server_to_grokbuild,
 };
+pub use pi_config::{get_pi_agent_dir, get_pi_models_path};
 pub use prompt::Prompt;
 pub use provider::{
     ClaudeDesktopMode, ClaudeDesktopModelRoute, Provider, ProviderMeta, UniversalProvider,
@@ -141,6 +140,7 @@ pub use proxy::http_client::{
     apply_proxy as apply_global_proxy, get_current_proxy_url as get_current_global_proxy_url,
     validate_proxy as validate_global_proxy,
 };
+pub use proxy::privacy_filter::warm_up as warm_up_privacy_filter;
 pub use proxy::providers::codex_oauth_auth::{
     CodexOAuthError, CodexOAuthManager, CodexOAuthStatus,
 };
@@ -148,20 +148,23 @@ pub use proxy::providers::copilot_auth::{
     CopilotAuthError, CopilotAuthManager, CopilotAuthStatus, CopilotModel, CopilotUsageResponse,
     GitHubAccount, GitHubDeviceCodeResponse,
 };
-pub use proxy::privacy_filter::warm_up as warm_up_privacy_filter;
 pub use proxy::types::{LogConfig, OptimizerConfig, PrivacyFilterConfig, RectifierConfig};
 pub use services::balance::get_balance as fetch_balance;
+pub use services::claude_account::{AccountPlan, ClaudeAccount, ClaudeAccountManager};
 pub use services::codex_oauth_models::fetch_models_with_token as fetch_codex_oauth_models_with_token;
 pub use services::coding_plan::get_coding_plan_quota as fetch_coding_plan_quota;
 pub use services::env_checker::{check_env_conflicts, EnvConflict};
 pub use services::env_manager::{delete_env_vars, restore_from_backup, BackupInfo};
+pub use services::mcp_connectivity::{cancel_checks, start_checks, ConnectivityResult};
 pub use services::model_fetch::{fetch_models, FetchedModel};
+pub use services::model_pricing::ModelPricingInfo;
 pub use services::omo::{OmoLocalFileData, OmoService, SLIM as OMO_SLIM, STANDARD as OMO_STANDARD};
+#[doc(hidden)]
+pub use services::provider::claude_direct::settle_claude_tombstones;
 pub use services::provider::{
     import_hermes_providers_from_live, import_openclaw_providers_from_live,
     import_opencode_providers_from_live, update_toml_common_config_snippet,
 };
-pub use services::session_usage::{session_sync_mutex, run_periodic_session_usage_sync};
 #[cfg(not(feature = "desktop"))]
 pub use services::s3_auto_sync::AutoSyncSuppressionGuard as S3AutoSyncSuppressionGuard;
 #[cfg(not(feature = "desktop"))]
@@ -173,7 +176,7 @@ pub use services::s3_sync::{
     check_connection as s3_check_connection, download as s3_download,
     fetch_remote_info as s3_fetch_remote_info, upload as s3_upload,
 };
-pub use services::sync_protocol::run_with_sync_lock as s3_run_with_sync_lock;
+pub use services::session_usage::{run_periodic_session_usage_sync, session_sync_mutex};
 pub use services::session_usage::{DataSourceSummary, SessionSyncResult};
 pub use services::skill::{DiscoverableSkill, SkillRepo};
 pub use services::skill::{
@@ -183,13 +186,14 @@ pub use services::skill::{
 pub use services::stream_check::{
     HealthStatus, StreamCheckConfig, StreamCheckResult, StreamCheckService,
 };
-pub use services::claude_account::{AccountPlan, ClaudeAccount, ClaudeAccountManager};
-pub use services::mcp_connectivity::{cancel_checks, start_checks, ConnectivityResult};
 pub use services::subscription::{
     get_claude_account_quota as query_claude_account_quota,
     get_subscription_quota as fetch_subscription_quota, query_codex_quota, CredentialStatus,
     SubscriptionQuota,
 };
+pub use services::sync_protocol::run_with_sync_lock as s3_run_with_sync_lock;
+pub use services::sync_protocol::run_with_sync_lock as webdav_run_with_sync_lock;
+pub use services::sync_protocol::sync_mutex as webdav_sync_mutex;
 pub use services::usage_stats::{
     DailyStats, LogFilters, ModelStats, PaginatedLogs, ProviderLimitStatus, ProviderStats,
     RequestLogDetail, UsageSummary, UsageSummaryByApp,
@@ -198,22 +202,11 @@ pub use services::webdav_sync::{
     check_connection as webdav_check_connection, download as webdav_download,
     fetch_remote_info as webdav_fetch_remote_info, upload as webdav_upload,
 };
-pub use services::sync_protocol::run_with_sync_lock as webdav_run_with_sync_lock;
-pub use services::sync_protocol::sync_mutex as webdav_sync_mutex;
-#[doc(hidden)]
-pub use services::provider::claude_direct::settle_claude_tombstones;
 // Web（crates/core）复用的可见性再导出：仅 pub 化已有项，不改逻辑。
 pub use commands::app_config_dir;
 pub use commands::InstallMethod;
-pub use services::{
-    profile::{ProfilePayload, ProfileScope, ProfileService, NO_ACTIVE_PROMPT},
-    provider::{
-        reapply_current_codex_official_live, reapply_current_codex_third_party_live, EditorSave,
-    },
-    skill::{migrate_skills_to_ssot, ImportSkillSelection},
-    ConfigService, EndpointLatency, McpService, PromptService, ProviderService, SkillService,
-    SpeedtestService,
-};
+pub use commands::OpenCodeModelRef;
+pub use proxy::providers::xai_oauth_auth::XaiOAuthManager;
 pub use services::model_pricing::{
     get_models_dev_sync_state, record_models_dev_sync_result, save_models_dev_sync_config,
     update_model_pricing_batch, ModelsDevSyncConfig, ModelsDevSyncState,
@@ -224,12 +217,19 @@ pub use services::pi_prompt_files::{
 };
 pub use services::pi_state::{PiCurrentState, PiStateService};
 pub use services::xai_oauth::{fetch_xai_oauth_models, query_xai_oauth_quota};
-pub use proxy::providers::xai_oauth_auth::XaiOAuthManager;
-pub use commands::OpenCodeModelRef;
+pub use services::{
+    profile::{ProfilePayload, ProfileScope, ProfileService, NO_ACTIVE_PROMPT},
+    provider::{
+        reapply_current_codex_official_live, reapply_current_codex_third_party_live, EditorSave,
+    },
+    skill::{migrate_skills_to_ssot, ImportSkillSelection},
+    ConfigService, EndpointLatency, McpService, PromptService, ProviderService, SkillService,
+    SpeedtestService,
+};
+pub use session_manager::providers::pi::PiSessionDiscovery;
 pub use session_manager::{
     DeleteSessionOutcome, DeleteSessionRequest, SessionMessage, SessionMeta,
 };
-pub use session_manager::providers::pi::PiSessionDiscovery;
 
 // ========================
 // 会话正文（阅读器）headless 包装
@@ -243,12 +243,11 @@ pub use session_manager::providers::pi::PiSessionDiscovery;
 pub fn sync_session_index_with_callback(
     on_status: impl Fn(serde_json::Value) + Send + 'static,
 ) -> Result<serde_json::Value, String> {
-    let status = session_manager::search::start_sync(move |status| {
-        match serde_json::to_value(status) {
+    let status =
+        session_manager::search::start_sync(move |status| match serde_json::to_value(status) {
             Ok(value) => on_status(value),
             Err(error) => log::warn!("[SessionIndex] 序列化索引进度失败: {error}"),
-        }
-    });
+        });
     serde_json::to_value(status).map_err(|e| e.to_string())
 }
 
@@ -264,8 +263,9 @@ pub async fn search_session_content_json(
     limit: Option<usize>,
     request_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let request =
-        session_manager::search::begin_search(request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()));
+    let request = session_manager::search::begin_search(
+        request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+    );
     let result = tokio::task::spawn_blocking(move || {
         session_manager::search::search(
             &query,
@@ -888,7 +888,7 @@ use std::{fmt, sync::Arc};
 #[cfg(target_os = "macos")]
 use tauri::image::Image;
 #[cfg(feature = "desktop")]
-use tauri::tray::{TrayIconBuilder, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
 #[cfg(feature = "desktop")]
 use tauri::RunEvent;
 #[cfg(feature = "desktop")]
